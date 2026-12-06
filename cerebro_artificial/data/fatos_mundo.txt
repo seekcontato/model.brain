@@ -1,0 +1,89 @@
+A capital do Brasil é Brasília.
+O Brasil é um país.
+São Paulo é uma cidade.
+O Rio de Janeiro é uma cidade.
+A Amazônia é uma floresta.
+O oceano Atlântico é um oceano.
+O sol é uma estrela.
+A lua é um satélite.
+A Terra é um planeta.
+Marte é um planeta.
+Vênus é um planeta.
+Júpiter é um planeta.
+Saturno é um planeta.
+O cachorro é um animal.
+O gato é um animal.
+O leão é um animal.
+O elefante é um animal.
+A baleia é um animal.
+O tubarão é um peixe.
+O pássaro é um animal.
+A águia é uma ave.
+A galinha é uma ave.
+O cavalo é um animal.
+A vaca é um animal.
+O porco é um animal.
+A cobra é um réptil.
+O sapo é um anfíbio.
+O café é uma bebida.
+A água é uma bebida.
+O leite é uma bebida.
+O suco é uma bebida.
+O arroz é um alimento.
+O feijão é um alimento.
+O pão é um alimento.
+A banana é uma fruta.
+A maçã é uma fruta.
+A laranja é uma fruta.
+O morango é uma fruta.
+A cenoura é um legume.
+A batata é um legume.
+O coração é um órgão.
+O cérebro é um órgão.
+O pulmão é um órgão.
+O sangue é um líquido.
+O osso é uma parte do corpo.
+A mão é uma parte do corpo.
+O olho é uma parte do corpo.
+O português é uma língua.
+O inglês é uma língua.
+O espanhol é uma língua.
+O francês é uma língua.
+O livro é um objeto.
+A cadeira é um móvel.
+A mesa é um móvel.
+A cama é um móvel.
+O carro é um veículo.
+O avião é um veículo.
+O trem é um veículo.
+O barco é um veículo.
+A bicicleta é um veículo.
+A escola é um lugar.
+O hospital é um lugar.
+A praia é um lugar.
+A montanha é um lugar.
+O rio é água.
+O mar é água.
+A chuva é água.
+O fogo é quente.
+O gelo é frio.
+O verão é uma estação.
+O inverno é uma estação.
+A primavera é uma estação.
+O outono é uma estação.
+Os pássaros são animais.
+Os peixes são animais.
+As abelhas são insetos.
+As formigas são insetos.
+Os cães são animais.
+Os gatos são animais.
+O ferro é um metal.
+O ouro é um metal.
+A prata é um metal.
+O cobre é um metal.
+O diamante é uma pedra.
+A pedra é um mineral.
+O vidro é um material.
+A madeira é um material.
+O plástico é um material.
+O papel é um material.

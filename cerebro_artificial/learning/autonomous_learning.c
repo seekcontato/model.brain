@@ -64,7 +64,7 @@ static void cortar_utf8_incompleto(char *s)
 
 /* Divide a frase em palavras minusculas (ate max_tokens).
  * Devolve a quantidade. */
-static int tokenizar(const char *frase, char tokens[][64], int max_tokens)
+int auto_tokenizar(const char *frase, char tokens[][64], int max_tokens)
 {
     int total = 0;
     const char *p = frase;
@@ -130,7 +130,7 @@ static int eh_preposicao_de(const char *palavra)
 }
 
 /* 1 se a palavra tem conteudo para associacao (nao e stopword). */
-static int eh_palavra_conteudo(const char *palavra)
+int auto_eh_palavra_conteudo(const char *palavra)
 {
     static const char *stopwords[] = {
         "o", "a", "os", "as", "um", "uma", "uns", "umas",
@@ -186,12 +186,6 @@ static void juntar_tokens(char tokens[][64], int inicio, int fim,
 
 /* ---------- Extracao de fatos ---------- */
 
-typedef struct {
-    char subject[64];
-    char relation[32];
-    char object[64];
-} FatoExtraido;
-
 /* Primeiro token antes de limite que nao e artigo; "" se nao houver. */
 static void primeiro_sujeito(char tokens[][64], int limite,
                              char *dst, size_t dst_size)
@@ -211,8 +205,8 @@ static void primeiro_sujeito(char tokens[][64], int limite,
 /"X sao Y" e, quando houver, um fato "X de Y"). Devolve a quantidade.
  * So registra o que esta escrito: sujeito, relacao e objeto vem da
  * propria frase, sem completar nem inventar nada. */
-static int extrair_fatos(const char *frase, FatoExtraido *fatos,
-                         int max_fatos)
+int auto_extrair_fatos(const char *frase, AutoFato *fatos,
+                       int max_fatos)
 {
     char tokens[32][64];
     int ntok = 0;
@@ -223,7 +217,7 @@ static int extrair_fatos(const char *frase, FatoExtraido *fatos,
     if (frase == NULL || fatos == NULL || max_fatos <= 0) {
         return 0;
     }
-    ntok = tokenizar(frase, tokens, 32);
+    ntok = auto_tokenizar(frase, tokens, 32);
     if (ntok < 3) {
         return 0;
     }
@@ -252,7 +246,7 @@ static int extrair_fatos(const char *frase, FatoExtraido *fatos,
                     continue;
                 }
                 {
-                    FatoExtraido *de = &fatos[total];
+                    AutoFato *de = &fatos[total];
 
                     primeiro_sujeito(tokens, i, de->subject,
                                      sizeof de->subject);
@@ -427,20 +421,24 @@ static void somar_delta(AutoLearnStats *stats, const Brain *brain,
     }
 }
 
-/* Estado do leitor de frases: acumula caracteres ate o terminador. */
+/* Estado do leitor de frases: acumula caracteres ate o terminador e
+ * entrega cada frase valida ao callback cb (1 = continua, 0 = para).
+ * stats e opcional (NULL na iteracao generica). */
 typedef struct {
     Brain *brain;
     AutoLearnStats *stats;
+    AutoFraseCb cb;
+    void *cb_ctx;
     char frase[FRASE_TAMANHO_MAX];
     size_t n;
-    int somente_lacunas; /* 1: so verifica lacunas, sem aprender */
+    unsigned int validas; /* frases validas ja entregues ao callback */
     int parou;
 } LeitorFrases;
 
 /* 1 se a frase vale a pena aprender: ao menos 4 bytes, ao menos uma
  * letra e ao menos 2 palavras. Ignora linhas vazias e lixo (so
  * pontuacao, so numeros, palavra solta). */
-static int frase_valida(const char *s)
+int auto_frase_valida(const char *s)
 {
     size_t len = strlen(s);
     size_t i = 0;
@@ -491,8 +489,11 @@ static void aparar_frase(char *s)
 }
 
 /* Associa os conceitos de conteudo da frase (palavras que aparecem
- * juntas na mesma frase, em pares vizinhos). */
-static void associar_conceitos(Brain *brain, char tokens[][64], int ntok)
+ * juntas na mesma frase, em pares vizinhos). Conta quantas sao novas e
+ * quantas foram reforcadas (parametros NULL sao ignorados). */
+static void associar_conceitos(Brain *brain, char tokens[][64], int ntok,
+                               unsigned int *novas,
+                               unsigned int *reforcadas)
 {
     unsigned long ids[8];
     int n = 0;
@@ -501,7 +502,7 @@ static void associar_conceitos(Brain *brain, char tokens[][64], int ntok)
     for (i = 0; i < ntok && n < 8; i++) {
         WordEntry *entrada = NULL;
 
-        if (!eh_palavra_conteudo(tokens[i])) {
+        if (!auto_eh_palavra_conteudo(tokens[i])) {
             continue;
         }
         entrada = lexicon_find(brain->lexicon, tokens[i]);
@@ -510,42 +511,77 @@ static void associar_conceitos(Brain *brain, char tokens[][64], int ntok)
         }
     }
     for (i = 0; i + 1 < n; i++) {
+        if (assoc_strength(brain->assoc, ids[i], ids[i + 1]) > 0.0f) {
+            if (reforcadas != NULL) {
+                (*reforcadas)++;
+            }
+        } else {
+            if (novas != NULL) {
+                (*novas)++;
+            }
+        }
         assoc_add(brain->assoc, ids[i], ids[i + 1], 0.3f);
     }
 }
 
-/* Aprende de uma frase ja separada e validada. */
-static void aprender_frase(LeitorFrases *leitor, const char *frase)
+/* Associa os conceitos de conteudo de uma frase (palavras vizinhas). */
+void auto_associar_frase(Brain *brain, const char *frase)
 {
-    Brain *brain = leitor->brain;
-    FatoExtraido fatos[2];
+    auto_associar_frase_contando(brain, frase, NULL, NULL);
+}
+
+/* Como auto_associar_frase, mas conta novas e reforcadas. */
+void auto_associar_frase_contando(Brain *brain, const char *frase,
+                                  unsigned int *novas,
+                                  unsigned int *reforcadas)
+{
+    char tokens[32][64];
+    int ntok = 0;
+
+    if (brain == NULL || frase == NULL) {
+        return;
+    }
+    ntok = auto_tokenizar(frase, tokens, 32);
+    associar_conceitos(brain, tokens, ntok, novas, reforcadas);
+}
+
+/* Contexto do callback de aprendizado (/ler): cerebro + estatisticas. */
+typedef struct {
+    Brain *brain;
+    AutoLearnStats *stats;
+    int somente_lacunas; /* 1: so verifica lacunas, sem aprender */
+} AprenderCtx;
+
+/* Callback de aprendizado: aprende de uma frase ja separada e validada.
+ * Devolve 1 para continuar ou 0 para parar (limite de seguranca). */
+static int aprender_frase_cb(const char *frase, void *ctx)
+{
+    AprenderCtx *ap = (AprenderCtx *)ctx;
+    Brain *brain = ap->brain;
+    AutoLearnStats *stats = ap->stats;
+    AutoFato fatos[2];
     int n_fatos = 0;
     int i = 0;
 
-    if (leitor->parou) {
-        return;
-    }
-    n_fatos = extrair_fatos(frase, fatos, 2);
-    if (leitor->somente_lacunas) {
+    n_fatos = auto_extrair_fatos(frase, fatos, 2);
+    if (ap->somente_lacunas) {
         for (i = 0; i < n_fatos; i++) {
             int resolvidas = gaps_check_fact(brain->gaps, fatos[i].subject,
                                             fatos[i].relation,
                                             fatos[i].object,
                                             brain->intentions);
             if (resolvidas > 0) {
-                leitor->stats->lacunas_resolvidas +=
-                    (unsigned int)resolvidas;
+                stats->lacunas_resolvidas += (unsigned int)resolvidas;
             }
         }
-        return;
+        return 1;
     }
     /* Limite de seguranca: para de aprender (nao aprende esta frase
      * nem as proximas) e guarda o motivo. */
-    if (!auto_limites_ok(brain, leitor->stats->motivo_limite,
-                         sizeof leitor->stats->motivo_limite)) {
-        leitor->parou = 1;
-        leitor->stats->parou_por_limite = 1;
-        return;
+    if (!auto_limites_ok(brain, stats->motivo_limite,
+                         sizeof stats->motivo_limite)) {
+        stats->parou_por_limite = 1;
+        return 0;
     }
     /* (a) palavras novas no lexico (Alfabeto Breg), episodio,
      * fato "X e Y" e o resto do aprendizado de texto existente. */
@@ -571,24 +607,19 @@ static void aprender_frase(LeitorFrases *leitor, const char *frase)
                                              fatos[i].object,
                                              brain->intentions);
             if (resolvidas > 0) {
-                leitor->stats->lacunas_resolvidas +=
-                    (unsigned int)resolvidas;
+                stats->lacunas_resolvidas += (unsigned int)resolvidas;
             }
         }
     }
     /* (d) associacoes entre os conceitos da frase. */
-    {
-        char tokens[32][64];
-        int ntok = tokenizar(frase, tokens, 32);
-
-        associar_conceitos(brain, tokens, ntok);
-    }
-    leitor->stats->frases_validas++;
+    auto_associar_frase(brain, frase);
+    stats->frases_validas++;
     /* Leitura em lotes: a cada lote o cerebro faz um tick
      * (consolidacao/esquecimento), sem travar o chat. */
-    if (leitor->stats->frases_validas % AUTO_LOTE_FRASES == 0) {
+    if (stats->frases_validas % AUTO_LOTE_FRASES == 0) {
         brain_tick(brain);
     }
+    return 1;
 }
 
 /* Descarrega a frase acumulada (se houver) e recomeca. */
@@ -600,9 +631,15 @@ static void descarregar_frase(LeitorFrases *leitor)
     leitor->frase[leitor->n] = '\0';
     aparar_frase(leitor->frase);
     if (leitor->frase[0] != '\0') {
-        leitor->stats->frases_lidas++;
-        if (frase_valida(leitor->frase)) {
-            aprender_frase(leitor, leitor->frase);
+        if (leitor->stats != NULL) {
+            leitor->stats->frases_lidas++;
+        }
+        if (auto_frase_valida(leitor->frase)) {
+            leitor->validas++;
+            if (leitor->cb != NULL &&
+                !leitor->cb(leitor->frase, leitor->cb_ctx)) {
+                leitor->parou = 1;
+            }
         }
     }
     leitor->n = 0;
@@ -640,11 +677,57 @@ void auto_stats_init(AutoLearnStats *stats)
     memset(stats, 0, sizeof *stats);
 }
 
+unsigned int auto_percorrer_frases_texto(const char *texto, AutoFraseCb cb,
+                                         void *ctx)
+{
+    LeitorFrases leitor;
+
+    if (texto == NULL || cb == NULL) {
+        return 0;
+    }
+    memset(&leitor, 0, sizeof leitor);
+    leitor.cb = cb;
+    leitor.cb_ctx = ctx;
+    alimentar_leitor(&leitor, texto, strlen(texto));
+    descarregar_frase(&leitor);
+    return leitor.validas;
+}
+
+unsigned int auto_percorrer_frases_arquivo(const char *caminho,
+                                           AutoFraseCb cb, void *ctx)
+{
+    LeitorFrases leitor;
+    FILE *f = NULL;
+    char bloco[BLOCO_LEITURA];
+    size_t lidos = 0;
+
+    if (caminho == NULL || cb == NULL) {
+        return 0;
+    }
+    f = fopen(caminho, "r");
+    if (f == NULL) {
+        return 0;
+    }
+    memset(&leitor, 0, sizeof leitor);
+    leitor.cb = cb;
+    leitor.cb_ctx = ctx;
+    while ((lidos = fread(bloco, 1, sizeof bloco, f)) > 0) {
+        alimentar_leitor(&leitor, bloco, lidos);
+        if (leitor.parou) {
+            break;
+        }
+    }
+    descarregar_frase(&leitor);
+    fclose(f);
+    return leitor.validas;
+}
+
 int auto_learn_text(Brain *brain, const char *texto, AutoLearnStats *stats)
 {
     AutoLearnStats local;
     FotoContagens antes;
     LeitorFrases leitor;
+    AprenderCtx ap;
 
     if (brain == NULL || texto == NULL) {
         return 0;
@@ -655,9 +738,13 @@ int auto_learn_text(Brain *brain, const char *texto, AutoLearnStats *stats)
     }
     tirar_foto(brain, &antes);
     memset(&leitor, 0, sizeof leitor);
+    ap.brain = brain;
+    ap.stats = stats;
+    ap.somente_lacunas = 0;
     leitor.brain = brain;
     leitor.stats = stats;
-    leitor.somente_lacunas = 0;
+    leitor.cb = aprender_frase_cb;
+    leitor.cb_ctx = &ap;
     alimentar_leitor(&leitor, texto, strlen(texto));
     descarregar_frase(&leitor);
     somar_delta(stats, brain, &antes);
@@ -670,6 +757,7 @@ int auto_learn_file(Brain *brain, const char *caminho,
     AutoLearnStats local;
     FotoContagens antes;
     LeitorFrases leitor;
+    AprenderCtx ap;
     FILE *f = NULL;
     char bloco[BLOCO_LEITURA];
     size_t lidos = 0;
@@ -687,9 +775,13 @@ int auto_learn_file(Brain *brain, const char *caminho,
     }
     tirar_foto(brain, &antes);
     memset(&leitor, 0, sizeof leitor);
+    ap.brain = brain;
+    ap.stats = stats;
+    ap.somente_lacunas = 0;
     leitor.brain = brain;
     leitor.stats = stats;
-    leitor.somente_lacunas = 0;
+    leitor.cb = aprender_frase_cb;
+    leitor.cb_ctx = &ap;
     while ((lidos = fread(bloco, 1, sizeof bloco, f)) > 0) {
         alimentar_leitor(&leitor, bloco, lidos);
         if (leitor.parou) {
@@ -713,16 +805,21 @@ int auto_register_gap(Brain *brain, const char *pergunta)
 int auto_check_gaps_for_text(Brain *brain, const char *texto)
 {
     AutoLearnStats stats;
+    AprenderCtx ap;
     LeitorFrases leitor;
 
     if (brain == NULL || texto == NULL) {
         return 0;
     }
     auto_stats_init(&stats);
+    ap.brain = brain;
+    ap.stats = &stats;
+    ap.somente_lacunas = 1;
     memset(&leitor, 0, sizeof leitor);
     leitor.brain = brain;
     leitor.stats = &stats;
-    leitor.somente_lacunas = 1;
+    leitor.cb = aprender_frase_cb;
+    leitor.cb_ctx = &ap;
     alimentar_leitor(&leitor, texto, strlen(texto));
     descarregar_frase(&leitor);
     return (int)stats.lacunas_resolvidas;

@@ -24,5 +24,10 @@ int assoc_get_related(const AssociativeMemory *am, unsigned long id,
                       unsigned long *out, int max_out);
 /* Forca da associacao entre a e b (0.0 se nao existe). */
 float assoc_strength(const AssociativeMemory *am, unsigned long a, unsigned long b);
+/* Garante que a associacao exista com ao menos min_strength: se nao
+ * existe, cria; se existe mais fraca, eleva; nunca enfraquece.
+ * Serve para restaurar associacoes salvas (ex.: retomada de treino). */
+void assoc_restore(AssociativeMemory *am, unsigned long a, unsigned long b,
+                   float min_strength);
 unsigned int assoc_count(const AssociativeMemory *am);
 #endif

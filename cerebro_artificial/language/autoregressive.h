@@ -31,4 +31,11 @@ int autoreg_predict_next(AutoReg *ar, const char *prev_word,
 void autoreg_generate(AutoReg *ar, const char *seed_word, int n_words,
                       char *out, int out_size);
 unsigned int autoreg_pair_count(const AutoReg *ar);
+/* Garante que o par prev->next exista com ao menos min_count
+ * ocorrencias: se o par nao existe, cria com min_count; se existe
+ * com menos, eleva ate min_count; nunca diminui uma contagem maior.
+ * Serve para restaurar pares salvos (ex.: retomada de treino) sem
+ * perder o que ja foi aprendido depois do salvamento. */
+void autoreg_restore_pair(AutoReg *ar, const char *prev_word,
+                          const char *next_word, unsigned long min_count);
 #endif

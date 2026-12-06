@@ -18,6 +18,12 @@ referência v1.0 em [`../PLANO.md`](../PLANO.md).
 > resposta viram lacunas resolvidas por leituras posteriores),
 > metabolismo com estados e orçamento, neurogênese e poda, intenções
 > com limites, persistência com checkpoints e chat de terminal.
+> O modo de **treino** (`/treinar`) usa os arquivos como treino de
+> verdade: várias épocas sobre o mesmo texto, reforço do que se repete
+> (plasticidade Hebbiana), previsão de próxima palavra treinada no
+> corpus com medida de progresso por época, consolidação de padrões
+> repetidos para a memória semântica e treino em etapas com pausa e
+> retomada — sempre no mesmo cérebro que responde no chat.
 >
 > Simulação simplificada: os "neurônios" são unidades de estado contínuo
 > (não há disparos elétricos simulados — spiking neurons ficam para uma
@@ -64,6 +70,8 @@ Comandos dentro do chat:
 | `/ler <arquivo.txt>` | Lê um arquivo .txt e aprende sozinho dele |
 | `/lacunas` | Mostra as perguntas sem resposta (lacunas abertas) |
 | `/auto <pasta> [checkpoint]` | Aprende de todos os .txt da pasta e salva checkpoint |
+| `/treinar <arquivo.txt> [epocas] [frases_por_etapa] [dir] [max_etapas]` | Treina em épocas e etapas, com relatório |
+| `/retomar <dir_treino> [max_etapas]` | Continua um treino pausado de onde parou |
 | `/salvar <dir>` | Salva um checkpoint no diretório |
 
 Exemplo:
@@ -151,13 +159,119 @@ A leitura respeita os limites existentes (neurônios, sinapses, RAM
 estimada e a permissão de aprendizado): se um limite for atingido, ela
 para e avisa o motivo, sem aprender o resto do texto.
 
+## Treino: o cérebro usa os arquivos como treino
+
+`/ler` guarda as frases como episódios e fatos. `/treinar` vai além:
+usa o arquivo como **treino de verdade** — várias passagens sobre o
+mesmo texto, reforçando o que se repete e consolidando conhecimento.
+
+> **Um só cérebro, sem modelo separado.** O treino atualiza as
+> mesmas redes que respondem no chat — lexical, semântica,
+> autorregressiva e associações — e o que o cérebro aprende
+> conversando alimenta o mesmo cérebro. Não há cópia separada nem
+> modelo externo (não é GGUF, Qwen ou LFM: é o cérebro neural do
+> próprio projeto).
+
+```bash
+# Treina 3 épocas (padrão) e sai, com relatório no final:
+./build/cerebro --treinar data/corpus_treino_exemplo.txt
+./build/cerebro --treinar data/corpus_treino_exemplo.txt 5
+
+# No chat:
+Você: /treinar data/corpus_treino_exemplo.txt 3
+```
+
+O que o treino faz, por época:
+
+1. **Várias passagens sobre o mesmo texto.** A época 1 aprende tudo
+   (palavras, fatos, previsão de próxima palavra, associações). As
+   épocas seguintes só reforçam: o que aparece mais vezes fica mais
+   forte (plasticidade Hebbiana); o que aparece uma vez só fica fraco
+   (confiança ~0.6).
+2. **Previsão autorregressiva treinada no texto.** O módulo
+   autorregressivo aprende a prever a próxima palavra no corpus, e o
+   treino mostra a medida por época — o acerto da previsão (top-1)
+   numa amostra do próprio texto. Dá para ver o treino melhorando:
+   no corpus de exemplo, de **1% antes do treino para 70% na época 1**
+   e **71% na época 3**.
+3. **Consolidação de conhecimento.** No fim de cada época, a
+   consolidação promove padrões repetidos da memória episódica para
+   a memória semântica (fatos e conceitos). O que foi consolidado
+   aparece nas respostas e sobrevive a `/salvar` + `--carregar`.
+
+Exemplo real (corpus `data/corpus_treino_exemplo.txt`, 18 frases,
+"a capital da França é Paris" 5 vezes):
+
+```
+Antes do treino:
+Você: qual é a capital da frança?
+Cérebro: Não sei responder isso ainda, Senhor.
+
+./build/cerebro --treinar data/corpus_treino_exemplo.txt 3
+[treino] Epoca 1 concluida: previsao 70%, confianca media dos fatos 0.73
+[treino] Epoca 2 concluida: previsao 71%, confianca media dos fatos 0.79
+[treino] Epoca 3 concluida: previsao 71%, confianca media dos fatos 0.85
+[treino] Relatorio — data/corpus_treino_exemplo.txt
+  frases processadas: 54 (18 por epoca)
+  palavras novas: 25
+  fatos novos: 12 (fracos: 0, fortes: 15)
+  fatos consolidados: 22
+  associacoes: 12 novas, 57 reforcadas
+  previsao da proxima palavra: base 1% -> epoca 1: 70% -> epoca 2: 71% -> epoca 3: 71%
+  confianca media dos fatos: base 0.90 -> epoca 1: 0.73 -> epoca 2: 0.79 -> epoca 3: 0.85
+
+Depois do treino (carregando o checkpoint do treino):
+Você: qual é a capital da frança?
+Cérebro: Sobre "qual é a capital da frança?": capital é paris. ...
+```
+
+O acerto salta da base para a época 1 e depois se mantém (a previsão
+não muda quando só se reforçam contagens), enquanto a confiança média
+dos fatos cresce época após época — as duas medidas estão no relatório.
+
+### Treino em etapas (para arquivos grandes no telefone)
+
+Por limitação de memória/tokens no telefone, o treino pode ser feito
+em **etapas**: o arquivo é processado em lotes de N frases, com
+checkpoint salvo entre as etapas, e dá para parar e continuar depois
+sem recomeçar do zero.
+
+```bash
+# 3 frases por etapa, no máximo 1 etapa por vez:
+./build/cerebro --treinar data/corpus_treino_exemplo.txt 3 3 treino_exemplo 1
+[treino] etapa 1: epoca 1/3, 3/18 frases desta epoca, 3 frases no total.
+  estado: pausado apos 1 etapas. Use /retomar para continuar.
+
+# Continua de onde parou (1 etapa por vez):
+./build/cerebro --retomar treino_exemplo 1
+[treino] Retomando "data/corpus_treino_exemplo.txt": epoca 1/3, frase 3/18.
+[treino] etapa 2: epoca 1/3, 6/18 frases desta epoca, 6 frases no total.
+
+# Ou continua até o fim de uma vez:
+./build/cerebro --retomar treino_exemplo
+```
+
+No chat é igual: `/treinar <arquivo> [epocas] [frases_por_etapa]
+[dir] [max_etapas]` e `/retomar <dir_treino> [max_etapas]`. O
+diretório de treino (padrão: `treino_<nome-do-arquivo>`) guarda o
+checkpoint do cérebro e o estado do treino (época, frase, fatos
+repetidos, pares palavra→próxima e associações) — parar no meio e
+retomar dá o mesmo resultado que treinar direto. Se o treino já
+estiver concluído, o cérebro avisa e não re-treina: para treinar de
+novo, apague o diretório.
+
+O treino respeita os limites do plano (neurônios, sinapses, RAM e
+orçamento de energia) e treina em lotes de 50 frases (tick +
+plasticidade a cada lote): se um limite for atingido, ele pausa com
+o estado salvo e avisa o motivo — depois é só retomar.
+
 ## Como rodar os testes
 
 ```bash
 make test
 ```
 
-Roda 6 binários de teste (675 testes no total):
+Roda 7 binários de teste (720 testes no total):
 
 | Teste | Cobre |
 | --- | --- |
@@ -167,6 +281,7 @@ Roda 6 binários de teste (675 testes no total):
 | `test_learning` (136) | Plasticidade, neurogênese, poda, aprendizado contínuo, metabolismo, intenções, raciocínio, pensamento duplo, autocorreção |
 | `test_brain` (82) | Integração: aprender, responder, não saber, tick, checkpoint, diálogo |
 | `test_autonomous` (109) | Aprendizado autônomo: ler texto/arquivo/pasta, fatos "é/são/de", lixo ignorado, lacuna registrada e resolvida, limites |
+| `test_training` (45) | Treino: épocas reforçam repetidos, consolidação, progresso não piora, etapas (parar e retomar = direto), limites, antes/depois |
 
 ## Estrutura do projeto
 
@@ -178,13 +293,13 @@ cerebro_artificial/
 ├── cognition/     (verbal_thought, internal_thought, reasoning, planning, intention, association, self_correction)
 ├── language/      (breg_alphabet, character_network, lexical_network, morphology, semantic_network, syntax_network, word_generator, autoregressive)
 ├── memory/        (distributed_memory, episodic_memory, semantic_memory, associative_memory, consolidation, forgetting)
-├── learning/      (continuous_learning, plasticity, neurogenesis, neural_death, experience, knowledge_gap, autonomous_learning)
+├── learning/      (continuous_learning, plasticity, neurogenesis, neural_death, experience, knowledge_gap, autonomous_learning, training)
 ├── metabolism/    (cognitive_metabolism, energy_budget, activity_control)
 ├── communication/ (dialogue, input, output)
 ├── storage/       (neural_storage, vocabulary_storage, checkpoint)
 ├── security/      (permissions, limits)
-├── tests/         (test_neurons, test_memory, test_language, test_learning, test_brain, test_autonomous)
-└── data/          (brain, vocabulary, memory, checkpoints, fatos_exemplo.txt)
+├── tests/         (test_neurons, test_memory, test_language, test_learning, test_brain, test_autonomous, test_training)
+└── data/          (brain, vocabulary, memory, checkpoints, fatos_exemplo.txt, corpus_treino_exemplo.txt)
 ```
 
 ## Alfabeto Breg v1.0

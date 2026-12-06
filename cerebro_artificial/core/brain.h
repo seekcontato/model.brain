@@ -81,6 +81,14 @@ int brain_respond(Brain *brain, const char *input, char *out, size_t out_size);
 /* Salva/carrega o cerebro inteiro (checkpoints). Devolve 1 se ok. */
 int brain_save(Brain *brain, const char *dir);
 int brain_load(Brain *brain, const char *dir);
+/* Aplica a regra de Hebb na rede de aprendizado da regiao adaptativa:
+ * neuronios que dispararam juntos fortalecem a conexao. E o reforco
+ * sinaptico do treino, sobre a MESMA rede que o chat usa. */
+void brain_plasticidade(Brain *brain, float taxa);
+/* Armazena um padrao distribuido simples para um texto na memoria
+ * distribuida, usando neuronios da rede de memoria. */
+void brain_distmem_store_text(Brain *brain, const char *text,
+                              float importance);
 /* Imprime um resumo do estado (neurônios, sinapses, palavras, memorias). */
 void brain_stats(const Brain *brain);
 #endif

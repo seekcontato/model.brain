@@ -24,5 +24,13 @@ int semmem_add_fact(SemanticMemory *sm, const char *subject,
  * Devolve 1 se encontrou, 0 se nao sabe. */
 int semmem_query(const SemanticMemory *sm, const char *subject,
                  const char *relation, char *out, int out_size);
+/* Confianca de um fato exato (-1.0 se o fato nao existe). */
+float semmem_fact_confidence(const SemanticMemory *sm, const char *subject,
+                             const char *relation, const char *object);
+/* Reforca um fato existente somando delta a confianca (maximo 1.0).
+ * Devolve 1 se o fato existe e foi reforcado, 0 se nao existe. */
+int semmem_reinforce_fact(SemanticMemory *sm, const char *subject,
+                          const char *relation, const char *object,
+                          float delta);
 unsigned int semmem_count(const SemanticMemory *sm);
 #endif

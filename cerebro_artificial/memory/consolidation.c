@@ -32,6 +32,42 @@ static void trim_bordas(char *s) {
     }
 }
 
+/* Limpa o sujeito extraido de um episodio: tira o prefixo
+ * "Aprendeu: " (episodios de aprendizado comecam assim), tira um
+ * artigo inicial e fica so com a primeira palavra — a mesma regra do
+ * extrator de fatos (o sujeito e o primeiro token que nao e artigo).
+ * Sem isso, "Aprendeu: A capital da França é Paris" virava o fato
+ * ("Aprendeu: A capital da França", é, "paris"), que nenhuma pergunta
+ * encontra. */
+static void limpar_sujeito(char *sujeito)
+{
+    static const char *prefixo = "Aprendeu: ";
+    static const char *artigos[] = { "o ", "a ", "os ", "as ", "um ",
+                                     "uma ", "uns ", "umas ", NULL };
+    size_t tam = 0;
+    size_t i = 0;
+    char *espaco = NULL;
+
+    tam = strlen(prefixo);
+    if (strncmp(sujeito, prefixo, tam) == 0) {
+        memmove(sujeito, sujeito + tam, strlen(sujeito + tam) + 1);
+    }
+    while (sujeito[0] == ' ') {
+        memmove(sujeito, sujeito + 1, strlen(sujeito + 1) + 1);
+    }
+    for (i = 0; artigos[i] != NULL; i++) {
+        tam = strlen(artigos[i]);
+        if (strncmp(sujeito, artigos[i], tam) == 0) {
+            memmove(sujeito, sujeito + tam, strlen(sujeito + tam) + 1);
+            break;
+        }
+    }
+    espaco = strchr(sujeito, ' ');
+    if (espaco != NULL) {
+        *espaco = '\0';
+    }
+}
+
 unsigned int consolidation_run(DistributedMemory *dm, EpisodicMemory *em,
                                SemanticMemory *sm, unsigned long tick) {
     unsigned int consolidados = 0;
@@ -77,6 +113,7 @@ unsigned int consolidation_run(DistributedMemory *dm, EpisodicMemory *em,
             objeto[sizeof(objeto) - 1] = '\0';
             trim_bordas(sujeito);
             trim_bordas(objeto);
+            limpar_sujeito(sujeito);
             if (sujeito[0] == '\0' || objeto[0] == '\0') {
                 continue;
             }

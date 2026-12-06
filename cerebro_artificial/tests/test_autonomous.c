@@ -258,10 +258,10 @@ static void teste_auto_pasta(void)
     char objeto[64];
 
     caminho_teste(pasta, sizeof pasta, "cerebro_teste_auto_pasta");
-    snprintf(arq1, sizeof arq1, "%s/a.txt", pasta);
-    snprintf(arq2, sizeof arq2, "%s/b.txt", pasta);
-    snprintf(arq3, sizeof arq3, "%s/c.md", pasta);
-    snprintf(ck, sizeof ck, "%s/checkpoint", pasta);
+    snprintf(arq1, sizeof arq1, "%.1010s/a.txt", pasta);
+    snprintf(arq2, sizeof arq2, "%.1010s/b.txt", pasta);
+    snprintf(arq3, sizeof arq3, "%.1010s/c.md", pasta);
+    snprintf(ck, sizeof ck, "%.1000s/checkpoint", pasta);
     TESTE(b != NULL);
     if (b == NULL) {
         return;
@@ -307,19 +307,19 @@ static void teste_auto_pasta(void)
     remove(arq1);
     remove(arq2);
     remove(arq3);
-    snprintf(ck_arquivo, sizeof ck_arquivo, "%s/networks.bin", ck);
+    snprintf(ck_arquivo, sizeof ck_arquivo, "%.1000s/networks.bin", ck);
     remove(ck_arquivo);
-    snprintf(ck_arquivo, sizeof ck_arquivo, "%s/vocabulary.txt", ck);
+    snprintf(ck_arquivo, sizeof ck_arquivo, "%.1000s/vocabulary.txt", ck);
     remove(ck_arquivo);
-    snprintf(ck_arquivo, sizeof ck_arquivo, "%s/facts.txt", ck);
+    snprintf(ck_arquivo, sizeof ck_arquivo, "%.1000s/facts.txt", ck);
     remove(ck_arquivo);
-    snprintf(ck_arquivo, sizeof ck_arquivo, "%s/episodes.txt", ck);
+    snprintf(ck_arquivo, sizeof ck_arquivo, "%.1000s/episodes.txt", ck);
     remove(ck_arquivo);
-    snprintf(ck_arquivo, sizeof ck_arquivo, "%s/concepts.txt", ck);
+    snprintf(ck_arquivo, sizeof ck_arquivo, "%.1000s/concepts.txt", ck);
     remove(ck_arquivo);
-    snprintf(ck_arquivo, sizeof ck_arquivo, "%s/relations.txt", ck);
+    snprintf(ck_arquivo, sizeof ck_arquivo, "%.1000s/relations.txt", ck);
     remove(ck_arquivo);
-    snprintf(ck_arquivo, sizeof ck_arquivo, "%s/brain.json", ck);
+    snprintf(ck_arquivo, sizeof ck_arquivo, "%.1000s/brain.json", ck);
     remove(ck_arquivo);
     rmdir(ck);
     rmdir(pasta);

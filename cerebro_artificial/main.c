@@ -1,9 +1,13 @@
 /* main.c - Chat de terminal do Cerebro Neural Artificial (Etapa 10).
  * Uso: ./cerebro [--carregar <dir>] [--ler <arquivo.txt>]
  *        [--auto <pasta> [checkpoint]]
+ *        [--treinar <arquivo.txt> [epocas] [frases_por_etapa] [dir]
+ *          [max_etapas]] [--retomar <dir_treino> [max_etapas]]
  * Comandos: /sair, /status, /memoria, /salvar <dir>, /aprender <texto>,
  * /pensar <pergunta>, /ler <arquivo.txt>, /lacunas,
- * /auto <pasta> [checkpoint]. EOF (Ctrl+D) encerra como /sair.
+ * /auto <pasta> [checkpoint],
+ * /treinar <arquivo.txt> [epocas] [frases_por_etapa] [dir] [max_etapas],
+ * /retomar <dir_treino> [max_etapas]. EOF (Ctrl+D) encerra como /sair.
  * Em pt-BR. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +19,7 @@
 #include "core/brain.h"
 #include "language/lexical_network.h"
 #include "learning/autonomous_learning.h"
+#include "learning/training.h"
 #include "memory/episodic_memory.h"
 #include "memory/semantic_memory.h"
 
@@ -101,6 +106,50 @@ static void mostrar_lacunas(Brain *brain)
     auto_listar_lacunas(brain);
 }
 
+/* Classifica os argumentos opcionais do /treinar: numeros vao para
+ * epocas, frases_por_etapa e max_etapas (nesta ordem) e a primeira
+ * palavra nao numerica vira o diretorio de treino. */
+static void parsear_args_treino(char *tokens[], int ntok,
+                                unsigned int *epocas,
+                                unsigned int *frases_por_etapa,
+                                char *dir, size_t dir_tamanho,
+                                unsigned int *max_etapas)
+{
+    int numeros = 0;
+    int i = 0;
+
+    *epocas = 0;
+    *frases_por_etapa = 0;
+    *max_etapas = 0;
+    if (dir != NULL && dir_tamanho > 0) {
+        dir[0] = '\0';
+    }
+    for (i = 0; i < ntok; i++) {
+        char *t = tokens[i];
+        int eh_numero = t[0] != '\0';
+        int j = 0;
+
+        for (j = 0; t[j] != '\0'; j++) {
+            if (t[j] < '0' || t[j] > '9') {
+                eh_numero = 0;
+                break;
+            }
+        }
+        if (eh_numero) {
+            numeros++;
+            if (numeros == 1) {
+                *epocas = (unsigned int)atoi(t);
+            } else if (numeros == 2) {
+                *frases_por_etapa = (unsigned int)atoi(t);
+            } else if (numeros == 3) {
+                *max_etapas = (unsigned int)atoi(t);
+            }
+        } else if (dir != NULL && dir[0] == '\0') {
+            snprintf(dir, dir_tamanho, "%s", t);
+        }
+    }
+}
+
 /* /pensar: resolve a pergunta com raciocinio sobre os fatos conhecidos. */
 static void comando_pensar(Brain *brain, const char *pergunta)
 {
@@ -127,11 +176,19 @@ int main(int argc, char **argv)
     const char *arquivo_ler = NULL;
     const char *pasta_auto = NULL;
     const char *dir_checkpoint_auto = NULL;
+    const char *arquivo_treinar = NULL;
+    const char *dir_retomar = NULL;
+    char dir_treino_treinar[512];
+    unsigned int epocas_treinar = 0;
+    unsigned int frases_por_etapa_treinar = 0;
+    unsigned int max_etapas_treinar = 0;
+    unsigned int max_etapas_retomar = 0;
     Brain *brain = NULL;
     char linha[1024];
     char resposta[1024];
     int i = 0;
 
+    dir_treino_treinar[0] = '\0';
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--carregar") == 0 && i + 1 < argc) {
             dir_carregar = argv[++i];
@@ -142,22 +199,57 @@ int main(int argc, char **argv)
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 dir_checkpoint_auto = argv[++i];
             }
+        } else if (strcmp(argv[i], "--treinar") == 0 && i + 1 < argc) {
+            char *tokens[4];
+            int ntok = 0;
+
+            arquivo_treinar = argv[++i];
+            while (i + 1 < argc && argv[i + 1][0] != '-' && ntok < 4) {
+                tokens[ntok++] = argv[++i];
+            }
+            parsear_args_treino(tokens, ntok, &epocas_treinar,
+                                &frases_por_etapa_treinar,
+                                dir_treino_treinar,
+                                sizeof dir_treino_treinar,
+                                &max_etapas_treinar);
+        } else if (strcmp(argv[i], "--retomar") == 0 && i + 1 < argc) {
+            char *tokens[1];
+            int ntok = 0;
+
+            dir_retomar = argv[++i];
+            while (i + 1 < argc && argv[i + 1][0] != '-' && ntok < 1) {
+                tokens[ntok++] = argv[++i];
+            }
+            if (ntok > 0) {
+                max_etapas_retomar = (unsigned int)atoi(tokens[0]);
+            }
         } else if (strcmp(argv[i], "--ajuda") == 0 ||
                    strcmp(argv[i], "-h") == 0) {
             printf("Uso: %s [--carregar <dir>] [--ler <arquivo.txt>]\n"
-                   "       %s [--auto <pasta> [checkpoint]]\n",
-                   argv[0], argv[0]);
+                   "       %s [--auto <pasta> [checkpoint]]\n"
+                   "       %s [--treinar <arquivo.txt> [epocas]\n"
+                   "           [frases_por_etapa] [dir] [max_etapas]]\n"
+                   "       %s [--retomar <dir_treino> [max_etapas]]\n",
+                   argv[0], argv[0], argv[0], argv[0]);
             printf("  --ler <arquivo.txt>   aprende do arquivo e entra no "
                    "chat\n");
             printf("  --auto <pasta> [ckpt] aprende de todos os .txt da "
                    "pasta,\n"
                    "                        salva um checkpoint e sai "
                    "(padrão: <pasta>/checkpoint)\n");
+            printf("  --treinar <arq>       treina em epocas e etapas, "
+                   "salva o\n"
+                   "    [epocas] [fr/etapa] estado e sai (padrao: 3 epocas, "
+                   "200\n"
+                   "    [dir] [max_etapas]  frases por etapa)\n");
+            printf("  --retomar <dir>       continua um treino pausado\n");
             return 0;
         } else {
             printf("Uso: %s [--carregar <dir>] [--ler <arquivo.txt>] "
-                   "[--auto <pasta> [checkpoint]]\n",
-                   argv[0]);
+                   "[--auto <pasta> [checkpoint]]\n"
+                   "       %s [--treinar <arquivo.txt>] "
+                   "[--retomar <dir_treino>]\n",
+                   argv[0], argv[0]);
             return 1;
         }
     }
@@ -193,6 +285,42 @@ int main(int argc, char **argv)
         return ok ? 0 : 1;
     }
 
+    /* Modo treino: treina do arquivo (ou retoma) e sai. */
+    if (arquivo_treinar != NULL) {
+        TrainStats stats;
+        int ok = 0;
+
+        train_stats_init(&stats);
+        ok = train_treinar(brain, arquivo_treinar, epocas_treinar,
+                           frases_por_etapa_treinar,
+                           dir_treino_treinar[0] != '\0'
+                               ? dir_treino_treinar
+                               : NULL,
+                           max_etapas_treinar, &stats);
+        train_mostrar_relatorio(&stats, arquivo_treinar);
+        if (!ok) {
+            printf("[treino] Falhou: %s\n", stats.motivo);
+            fflush(stdout);
+        }
+        brain_destroy(brain);
+        return ok ? 0 : 1;
+    }
+    if (dir_retomar != NULL) {
+        TrainStats stats;
+        int ok = 0;
+
+        train_stats_init(&stats);
+        ok = train_retomar(brain, dir_retomar, max_etapas_retomar,
+                           &stats);
+        train_mostrar_relatorio(&stats, NULL);
+        if (!ok) {
+            printf("[treino] Falhou: %s\n", stats.motivo);
+            fflush(stdout);
+        }
+        brain_destroy(brain);
+        return ok ? 0 : 1;
+    }
+
     /* --ler: aprende do arquivo antes de entrar no chat. */
     if (arquivo_ler != NULL) {
         AutoLearnStats stats;
@@ -212,7 +340,10 @@ int main(int argc, char **argv)
     printf("Comandos: /sair, /status, /memoria, /salvar <dir>,\n"
            "          /aprender <texto>, /pensar <pergunta>,\n"
            "          /ler <arquivo.txt>, /lacunas,\n"
-           "          /auto <pasta> [checkpoint]\n");
+           "          /auto <pasta> [checkpoint],\n"
+           "          /treinar <arquivo.txt> [epocas] [frases_por_etapa]\n"
+           "                   [dir] [max_etapas],\n"
+           "          /retomar <dir_treino> [max_etapas]\n");
     fflush(stdout);
 
     while (1) {
@@ -276,6 +407,81 @@ int main(int argc, char **argv)
                     checkpoint[0] != '\0' ? checkpoint : NULL, &stats);
                 if (!ok) {
                     output_print_status("O modo automático falhou.");
+                }
+            }
+        } else if (strncmp(linha, "/treinar ", 9) == 0) {
+            const char *resto = linha + 9;
+            char arquivo[512];
+            char tokens[4][512];
+            char *ptokens[4];
+            unsigned int epocas = 0;
+            unsigned int frases_por_etapa = 0;
+            unsigned int max_etapas = 0;
+            char dir[512];
+            TrainStats stats;
+            int ok = 0;
+            int ntok = 0;
+
+            arquivo[0] = '\0';
+            memset(tokens, 0, sizeof tokens);
+            sscanf(resto, "%511s %511s %511s %511s %511s", arquivo,
+                   tokens[0], tokens[1], tokens[2], tokens[3]);
+            ntok = 0;
+            if (tokens[0][0] != '\0') {
+                ptokens[ntok++] = tokens[0];
+            }
+            if (tokens[1][0] != '\0') {
+                ptokens[ntok++] = tokens[1];
+            }
+            if (tokens[2][0] != '\0') {
+                ptokens[ntok++] = tokens[2];
+            }
+            if (tokens[3][0] != '\0') {
+                ptokens[ntok++] = tokens[3];
+            }
+            if (arquivo[0] == '\0') {
+                output_print_status("Uso: /treinar <arquivo.txt> "
+                                    "[epocas] [frases_por_etapa] [dir] "
+                                    "[max_etapas]");
+            } else {
+                parsear_args_treino(ptokens, ntok, &epocas,
+                                    &frases_por_etapa, dir, sizeof dir,
+                                    &max_etapas);
+                train_stats_init(&stats);
+                ok = train_treinar(brain, arquivo, epocas,
+                                   frases_por_etapa,
+                                   dir[0] != '\0' ? dir : NULL,
+                                   max_etapas, &stats);
+                train_mostrar_relatorio(&stats, arquivo);
+                if (!ok) {
+                    printf("[treino] Falhou: %s\n", stats.motivo);
+                    fflush(stdout);
+                }
+            }
+        } else if (strncmp(linha, "/retomar ", 9) == 0) {
+            const char *resto = linha + 9;
+            char dir[512];
+            char max_tok[64];
+            unsigned int max_etapas = 0;
+            TrainStats stats;
+            int ok = 0;
+
+            dir[0] = '\0';
+            max_tok[0] = '\0';
+            sscanf(resto, "%511s %63s", dir, max_tok);
+            if (dir[0] == '\0') {
+                output_print_status("Uso: /retomar <dir_treino> "
+                                    "[max_etapas]");
+            } else {
+                if (max_tok[0] != '\0') {
+                    max_etapas = (unsigned int)atoi(max_tok);
+                }
+                train_stats_init(&stats);
+                ok = train_retomar(brain, dir, max_etapas, &stats);
+                train_mostrar_relatorio(&stats, NULL);
+                if (!ok) {
+                    printf("[treino] Falhou: %s\n", stats.motivo);
+                    fflush(stdout);
                 }
             }
         } else if (strncmp(linha, "/aprender ", 10) == 0) {

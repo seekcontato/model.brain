@@ -183,7 +183,8 @@ static void remover_diretorio_teste(const char *dir)
     for (i = 0; arquivos[i] != NULL; i++) {
         char caminho[1024];
 
-        snprintf(caminho, sizeof caminho, "%s/%s", dir, arquivos[i]);
+        snprintf(caminho, sizeof caminho, "%.1000s/%s", dir,
+                 arquivos[i]);
         remove(caminho);
     }
     rmdir(dir);

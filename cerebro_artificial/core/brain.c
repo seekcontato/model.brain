@@ -5,6 +5,7 @@
 #include "core/brain.h"
 
 #include "communication/dialogue.h"
+#include "learning/plasticity.h"
 #include "memory/consolidation.h"
 #include "memory/forgetting.h"
 #include "storage/checkpoint.h"
@@ -517,6 +518,46 @@ int brain_save(Brain *brain, const char *dir)
         return 0;
     }
     return checkpoint_save(brain, dir);
+}
+
+/* Aplica a regra de Hebb na rede de aprendizado da regiao adaptativa. */
+void brain_plasticidade(Brain *brain, float taxa)
+{
+    NeuralNetwork *rede = NULL;
+
+    if (brain == NULL || brain->adaptive == NULL) {
+        return;
+    }
+    rede = region_find_network(brain->adaptive, REDE_APRENDIZADO);
+    if (rede != NULL) {
+        plasticity_apply(rede, taxa);
+    }
+}
+
+/* Armazena um padrao distribuido simples para um texto. */
+void brain_distmem_store_text(Brain *brain, const char *text,
+                              float importance)
+{
+    NeuralNetwork *rede_memoria = NULL;
+
+    if (brain == NULL || text == NULL) {
+        return;
+    }
+    rede_memoria = region_find_network(brain->memory_region, REDE_MEMORIA);
+    if (rede_memoria != NULL && rede_memoria->neuron_count > 0) {
+        unsigned long ids[8];
+        float pesos[8];
+        unsigned int n = rede_memoria->neuron_count < 8u
+                             ? rede_memoria->neuron_count
+                             : 8u;
+        unsigned int i = 0;
+
+        for (i = 0; i < n; i++) {
+            ids[i] = rede_memoria->neurons[i].id;
+            pesos[i] = 1.0f / (float)n;
+        }
+        distmem_store(brain->distmem, text, ids, pesos, n, importance);
+    }
 }
 
 int brain_load(Brain *brain, const char *dir)

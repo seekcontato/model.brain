@@ -115,3 +115,44 @@ unsigned int semmem_count(const SemanticMemory *sm) {
     }
     return sm->count;
 }
+
+float semmem_fact_confidence(const SemanticMemory *sm, const char *subject,
+                             const char *relation, const char *object) {
+    unsigned int i = 0;
+
+    if (sm == NULL || subject == NULL || relation == NULL ||
+        object == NULL) {
+        return -1.0f;
+    }
+    for (i = 0; i < sm->count; i++) {
+        if (strcmp(sm->facts[i].subject, subject) == 0 &&
+            strcmp(sm->facts[i].relation, relation) == 0 &&
+            strcmp(sm->facts[i].object, object) == 0) {
+            return sm->facts[i].confidence;
+        }
+    }
+    return -1.0f;
+}
+
+int semmem_reinforce_fact(SemanticMemory *sm, const char *subject,
+                          const char *relation, const char *object,
+                          float delta) {
+    unsigned int i = 0;
+
+    if (sm == NULL || subject == NULL || relation == NULL ||
+        object == NULL) {
+        return 0;
+    }
+    for (i = 0; i < sm->count; i++) {
+        if (strcmp(sm->facts[i].subject, subject) == 0 &&
+            strcmp(sm->facts[i].relation, relation) == 0 &&
+            strcmp(sm->facts[i].object, object) == 0) {
+            sm->facts[i].confidence += delta;
+            if (sm->facts[i].confidence > 1.0f) {
+                sm->facts[i].confidence = 1.0f;
+            }
+            return 1;
+        }
+    }
+    return 0;
+}

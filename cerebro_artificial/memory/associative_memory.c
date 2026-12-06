@@ -129,3 +129,28 @@ unsigned int assoc_count(const AssociativeMemory *am) {
     }
     return am->count;
 }
+
+void assoc_restore(AssociativeMemory *am, unsigned long a, unsigned long b,
+                   float min_strength) {
+    unsigned int i = 0;
+
+    if (am == NULL || a == b) {
+        return;
+    }
+    if (min_strength < 0.0f) {
+        min_strength = 0.0f;
+    }
+    if (min_strength > 1.0f) {
+        min_strength = 1.0f;
+    }
+    for (i = 0; i < am->count; i++) {
+        if ((am->items[i].a == a && am->items[i].b == b) ||
+            (am->items[i].a == b && am->items[i].b == a)) {
+            if (am->items[i].strength < min_strength) {
+                am->items[i].strength = min_strength;
+            }
+            return;
+        }
+    }
+    assoc_add(am, a, b, min_strength);
+}

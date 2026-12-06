@@ -7,7 +7,7 @@ Registro do que foi implementado por etapa do plano de referência v1.0
 
 - Linguagem: **C11**, só biblioteca padrão + Pthreads.
 - Compilação: `make` com `-std=c11 -Wall -Wextra -O2` — **0 erros, 0 warnings**.
-- Testes: **675/675 passaram** (`make test`): 566 das etapas 1–10 + 109 do aprendizado autônomo.
+- Testes: **720/720 passaram** (`make test`): 566 das etapas 1–10 + 109 do aprendizado autônomo + 45 do modo de treino.
 - Nada publicado no GitHub (publicação separada, depois).
 
 ## Aprendizado autônomo (novo)
@@ -238,6 +238,85 @@ ensinar fato por fato:
 - O checkpoint original só restaurava léxico e rede; foi estendido
   para persistir também fatos, episódios, conceitos e relações, para o
   cérebro lembrar do que aprendeu após recarregar.
+
+## Modo de treino (/treinar)
+
+O cérebro usa os arquivos como **treino de verdade**, não só como
+memorização de linhas — novo comando `/treinar <arquivo.txt>
+[epocas] [frases_por_etapa] [dir] [max_etapas]` e flags `--treinar`
+e `--retomar`, em `learning/training.c` (+ `training.h`):
+
+- **Um só cérebro, sem modelo separado.** O treino atualiza as
+  mesmas redes que respondem no chat — lexical, semântica,
+  autorregressiva e associações — e o que o cérebro aprende
+  conversando alimenta o mesmo cérebro. Não há cópia separada nem
+  modelo externo (não é GGUF/Qwen/LFM). Para reutilizar o extrator
+  de fatos e o iterador de frases do aprendizado autônomo,
+  `learning/autonomous_learning.c` exporta as primitivas
+  (`auto_extrair_fatos`, `auto_tokenizar`, `auto_associar_frase`,
+  `auto_percorrer_frases_arquivo` etc.); o treino só acrescenta a
+  lógica de épocas, repetição e consolidação por cima.
+- **Treino em épocas.** A época 1 aprende tudo (palavras, fatos com
+  confiança inicial 0.6, previsão de próxima palavra, associações,
+  episódios com importância 0.5 para a consolidação não promover
+  fatos vistos uma vez só). As épocas 2+ só reforçam (sem criar novo
+  episódio/padrão): cada ocorrência extra de um fato soma +0.10 de
+  confiança (teto 0.95), cada par palavra→próxima e cada associação
+  ganham contagem/força. Frases já conhecidas (achadas na memória
+  episódica) vão direto para o caminho de reforço.
+- **Medida de progresso por época.** O treino mede o acerto da
+  previsão da próxima palavra (top-1 do módulo autorregressivo)
+  numa amostra determinística de até 200 bigramas do próprio corpus
+  (`train_avaliar`), antes do treino e ao fim de cada época. O
+  acerto salta da base para a época 1 e se mantém; a confiança média
+  dos fatos cresce a cada época — as duas evoluções estão no
+  relatório final.
+- **Consolidação.** No fim de cada época, `treino_fim_epoca` roda a
+  consolidação existente (`memory/consolidation.c`) e o reforço por
+  repetição. O que foi consolidado aparece nas respostas e sobrevive
+  a `/salvar` + `--carregar`. Correção junto: `consolidation.c`
+  agora limpa o prefixo "Aprendeu: " e o artigo do sujeito, para
+  não criar fatos-lixo como ("Aprendeu: A capital da França", é,
+  "paris").
+- **Treino em etapas (para o telefone).** O arquivo é processado em
+  lotes de N frases por etapa (`frases_por_etapa`, padrão 200), com
+  checkpoint + estado salvos entre as etapas. Dá para parar (Ctrl+C,
+  `max_etapas` ou limite) e continuar depois com `/retomar <dir>`
+  sem recomeçar do zero: o estado guarda época, frase, tabela de
+  repetição de fatos, pares palavra→próxima e associações — o
+  checkpoint do cérebro **não** salva esses dois últimos, então eles
+  são restaurados do `estado.txt` com semântica de máximo (nunca
+  diminuem o que já existe). Novas APIs de suporte:
+  `autoreg_restore_pair`, `assoc_restore`,
+  `semmem_fact_confidence` / `semmem_reinforce_fact`,
+  `brain_plasticidade` e `brain_distmem_store_text`. O salvamento é
+  checkpoint-primeiro e estado-depois (arquivo temporário + rename);
+  se o treino já estiver concluído, o cérebro avisa e não re-treina.
+  Testado: parar no meio e retomar dá **o mesmo resultado** que
+  treinar direto (mesmo vocabulário, fatos, pares, associações e
+  confiança).
+- **Limites.** Respeita neurônios, sinapses, RAM, permissão de
+  aprendizado e energia (pausa abaixo de 0.05, com aviso de
+  conversar para recuperar); treina em lotes de 50 frases (tick +
+  plasticidade Hebbiana + gasto de energia a cada lote). Se um
+  limite for atingido, pausa com o estado salvo e o motivo.
+- **Relatório.** Ao final: épocas, frases processadas, palavras
+  novas, fatos novos (fracos/fortes), fatos consolidados,
+  associações novas/reforçadas, evolução do acerto e da confiança
+  média por época, energia e estado.
+- **Teste real com o binário** (`data/corpus_treino_exemplo.txt`,
+  18 frases, "a capital da França é Paris" 5 vezes): antes do
+  treino, "qual é a capital da frança?" → "Não sei responder isso
+  ainda, Senhor."; depois de 3 épocas (54 frases), previsão
+  1% → 70% → 71% → 71%, confiança média 0.90 (base, lições
+  iniciais) → 0.73 → 0.79 → 0.85, 25 palavras novas, 12 fatos
+  novos, 22 consolidados, 12 associações novas e 57 reforçadas — e
+  o cérebro responde "capital é paris". O mesmo resultado foi
+  obtido treinando em etapas de 3 frases com retomadas.
+- Testes: `tests/test_training.c` — **45/45** (épocas reforçam
+  repetidos, consolidação promove fato repetido, progresso não piora,
+  etapas = direto, limites, arquivo inexistente, antes/depois,
+  salva/carrega).
 
 ## O que é simulação simplificada (honestidade técnica)
 

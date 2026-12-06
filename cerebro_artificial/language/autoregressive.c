@@ -345,3 +345,50 @@ unsigned int autoreg_pair_count(const AutoReg *ar) {
     }
     return ar->count;
 }
+
+void autoreg_restore_pair(AutoReg *ar, const char *prev_word,
+                          const char *next_word, unsigned long min_count) {
+    unsigned long prev = 0;
+    unsigned long next = 0;
+    unsigned int k = 0;
+
+    if (ar == NULL || ar->lex == NULL || prev_word == NULL ||
+        next_word == NULL || min_count == 0) {
+        return;
+    }
+    /* Busca sem reforcar: lexicon_add_word somaria usos/forca a cada
+     * par restaurado e inflaria o lexico. So adiciona se nao existir. */
+    {
+        WordEntry *ep = lexicon_find(ar->lex, prev_word);
+        WordEntry *en = lexicon_find(ar->lex, next_word);
+
+        prev = ep != NULL ? ep->id : lexicon_add_word(ar->lex, prev_word);
+        next = en != NULL ? en->id : lexicon_add_word(ar->lex, next_word);
+    }
+    if (prev == 0 || next == 0) {
+        return;
+    }
+    for (k = 0; k < ar->count; k++) {
+        if (ar->pairs[k].prev_id == prev &&
+            ar->pairs[k].next_id == next) {
+            if (ar->pairs[k].count < min_count) {
+                ar->pairs[k].count = min_count;
+            }
+            return;
+        }
+    }
+    if (ar->count >= ar->capacity) {
+        unsigned int nova = ar->capacity * 2;
+        WordBigram *novo = (WordBigram *)realloc(
+            ar->pairs, nova * sizeof(WordBigram));
+        if (novo == NULL) {
+            return;
+        }
+        ar->pairs = novo;
+        ar->capacity = nova;
+    }
+    ar->pairs[ar->count].prev_id = prev;
+    ar->pairs[ar->count].next_id = next;
+    ar->pairs[ar->count].count = min_count;
+    ar->count++;
+}

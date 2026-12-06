@@ -42,6 +42,53 @@ typedef struct {
     char motivo_limite[128];
 } AutoLearnStats;
 
+/* Fato extraido de uma frase (sujeito/relacao/objeto em minusculas).
+ * Relacao e "é", "são" ou "de". */
+typedef struct {
+    char subject[64];
+    char relation[32];
+    char object[64];
+} AutoFato;
+
+/* Extrai ate max_fatos fatos de uma frase ("X é Y" / "X são Y" /
+ * "X de Y"). So registra o que esta escrito. Devolve a quantidade. */
+int auto_extrair_fatos(const char *frase, AutoFato *fatos, int max_fatos);
+
+/* Divide a frase em palavras minusculas (ate max_tokens).
+ * Devolve a quantidade. */
+int auto_tokenizar(const char *frase, char tokens[][64], int max_tokens);
+
+/* 1 se a palavra tem conteudo para associacao (nao e stopword). */
+int auto_eh_palavra_conteudo(const char *palavra);
+
+/* Associa os conceitos de conteudo de uma frase (palavras vizinhas). */
+void auto_associar_frase(Brain *brain, const char *frase);
+
+/* Como auto_associar_frase, mas conta quantas associacoes sao novas e
+ * quantas foram reforcadas (parametros NULL sao ignorados). */
+void auto_associar_frase_contando(Brain *brain, const char *frase,
+                                  unsigned int *novas,
+                                  unsigned int *reforcadas);
+
+/* 1 se a frase vale a pena aprender (ao menos 4 bytes, ao menos uma
+ * letra e ao menos 2 palavras). */
+int auto_frase_valida(const char *s);
+
+/* Callback de iteracao de frases: recebe uma frase valida e devolve
+ * 1 para continuar ou 0 para parar a iteracao. */
+typedef int (*AutoFraseCb)(const char *frase, void *ctx);
+
+/* Percorre as frases validas de um texto em memoria chamando cb para
+ * cada uma. Devolve quantas frases validas foram visitadas. */
+unsigned int auto_percorrer_frases_texto(const char *texto, AutoFraseCb cb,
+                                         void *ctx);
+
+/* Percorre as frases validas de um arquivo .txt chamando cb para cada
+ * uma. Devolve quantas frases validas foram visitadas (0 se nao abriu
+ * o arquivo). */
+unsigned int auto_percorrer_frases_arquivo(const char *caminho,
+                                           AutoFraseCb cb, void *ctx);
+
 /* Zera as estatisticas. */
 void auto_stats_init(AutoLearnStats *stats);
 
