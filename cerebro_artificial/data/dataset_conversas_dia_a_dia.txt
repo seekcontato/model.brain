@@ -1,0 +1,223 @@
+Oi.
+Olá.
+Oi, tudo bem?
+Olá, tudo bem?
+Tudo bem, obrigado.
+Tudo bem, e você?
+Estou bem, obrigado.
+Estou bem.
+Estou ótimo.
+Estou cansado.
+Estou com sono.
+Bom dia.
+Bom dia, Senhor.
+Boa tarde.
+Boa tarde, Senhor.
+Boa noite.
+Boa noite, Senhor.
+Como você está?
+Que bom te ver.
+Que bom falar com você.
+Até mais.
+Até logo.
+Tchau.
+Tchau, até amanhã.
+Tenha um bom dia.
+Tenha uma boa noite.
+Se cuida.
+Obrigado.
+De nada.
+Por favor.
+Com licença.
+Desculpe.
+Sem problemas.
+Estou com fome.
+Estou com sede.
+Quero um café.
+O café é uma bebida quente.
+O café da manhã é a primeira refeição do dia.
+O almoço é ao meio-dia.
+O jantar é à noite.
+O arroz é um alimento.
+O feijão é um alimento.
+O pão é um alimento.
+A água é uma bebida.
+O suco é uma bebida.
+A fruta é um alimento saudável.
+A banana é uma fruta.
+A maçã é uma fruta.
+A laranja é uma fruta.
+O bolo é uma sobremesa.
+O chocolate é um doce.
+O almoço estava bom.
+O jantar estava gostoso.
+Quero comer arroz e feijão.
+Vamos almoçar?
+Vamos jantar?
+Já almoçou?
+Já jantou?
+Ainda não comi.
+Vou fazer um café.
+O café está pronto.
+Quer um copo de água?
+Estou preparando o almoço.
+A comida está na mesa.
+Como está o tempo?
+Está fazendo sol.
+Está fazendo frio.
+Está fazendo calor.
+Está chovendo.
+Vai chover hoje.
+O dia está bonito.
+O céu está azul.
+O céu está nublado.
+Está ventando.
+O verão é quente.
+O inverno é frio.
+A chuva é água que cai do céu.
+O sol é quente.
+Preciso de um guarda-chuva.
+Está muito quente hoje.
+Está muito frio hoje.
+Minha mãe está em casa.
+Meu pai está trabalhando.
+Meu irmão é mais novo que eu.
+Minha irmã gosta de música.
+A família é importante.
+A casa é o nosso lar.
+O quarto é onde eu durmo.
+A cozinha é onde preparamos a comida.
+O banheiro é onde tomamos banho.
+A sala é onde assistimos televisão.
+Vou limpar a casa.
+Vou arrumar o quarto.
+A cama é para dormir.
+O sofá é para descansar.
+Meu gato dorme no sofá.
+O cachorro late quando vê alguém.
+Vou passear com o cachorro.
+Meu telefone está carregando.
+A bateria do telefone está fraca.
+O telefone é um aparelho.
+A internet está lenta.
+A internet caiu.
+Vou mandar uma mensagem.
+Recebi uma mensagem.
+O computador é uma máquina.
+O aplicativo é um programa.
+Vou assistir um vídeo.
+O vídeo é engraçado.
+Tira uma foto.
+A foto ficou boa.
+O som está alto.
+O som está baixo.
+Vou ligar o telefone.
+Vou desligar o telefone.
+Acordei cedo hoje.
+Acordei tarde hoje.
+Vou dormir agora.
+Boa noite, vou dormir.
+Dormi bem.
+Não dormi bem.
+Estou com sono.
+Vou tomar banho.
+Vou escovar os dentes.
+Vou me vestir.
+Vou para o trabalho.
+Vou para a escola.
+O trabalho começa de manhã.
+A escola começa de manhã.
+Estou estudando.
+Estou trabalhando.
+Estou descansando.
+Preciso descansar.
+Estou ocupado agora.
+Estou livre agora.
+Que horas são?
+São três horas.
+São oito horas da manhã.
+Hoje é segunda-feira.
+Hoje é sexta-feira.
+Amanhã é sábado.
+Ontem foi domingo.
+O fim de semana é para descansar.
+Gosto de futebol.
+O futebol é um esporte.
+O Brasil é um país que gosta de futebol.
+Gosto de música.
+A música é uma arte.
+Gosto de ouvir música.
+Vou assistir um filme.
+O filme é bom.
+Gosto de ler livros.
+O livro é uma história.
+Vou jogar um jogo.
+O jogo é divertido.
+Vamos passear?
+Vamos ao parque?
+O parque é um lugar para passear.
+Gosto de andar de bicicleta.
+A bicicleta é um veículo.
+Vou ao mercado.
+Preciso comprar arroz.
+Preciso comprar pão.
+O mercado vende alimentos.
+O dinheiro é para comprar coisas.
+A padaria vende pão.
+O pão está fresco.
+Quanto custa isso?
+Isso custa dez reais.
+Vou pagar no pix.
+Vou pagar em dinheiro.
+Obrigado pela compra.
+Volte sempre.
+Estou feliz.
+Estou triste.
+Estou animado.
+Estou preocupado.
+Não se preocupe.
+Vai dar tudo certo.
+Que legal.
+Que bom.
+Que pena.
+Entendi.
+Não entendi.
+Pode repetir?
+Fala mais devagar, por favor.
+Você pode me ajudar?
+Claro, posso ajudar.
+Obrigado pela ajuda.
+Preciso da sua ajuda.
+Estou aprendendo.
+Estou aprendendo português.
+O aprendizado é importante.
+Vamos conversar?
+Gosto de conversar com você.
+Você é meu amigo.
+Até amanhã.
+Até mais tarde.
+A gente se fala.
+Um abraço.
+Se cuida.
+Tenha um ótimo dia.
+O que você está fazendo?
+Estou conversando com você.
+O que você gosta de fazer?
+Gosto de conversar e aprender.
+Você gosta de conversar?
+Sim, gosto de conversar.
+Qual é o dia de hoje?
+Hoje é um dia normal.
+O dia está bonito hoje.
+Vamos tomar um café?
+Vamos tomar um café juntos.
+O café está quente.
+O café está gostoso.
+Você já comeu?
+Já comi, obrigado.
+Você dormiu bem?
+Dormi bem, obrigado.
+O que vamos fazer hoje?
+Vamos conversar e aprender.
+Está tudo bem por aí?
+Está tudo bem, obrigado.

@@ -5,7 +5,7 @@
  * O cerebro tem a personalidade de um assistente formal, como JARVIS:
  * trata o usuario por "Senhor" nas respostas geradas aqui.
  *
- * Como ele responde (versao melhorada):
+ * Como ele responde (versao com geracao):
  * 1. Saudacao pura ("oi", "ola", "bom dia"...) recebe uma saudacao
  *    de volta, nao "nao sei".
  * 2. Pergunta de identidade ("quem e voce?", "quem te criou?") e
@@ -16,10 +16,14 @@
  *    pergunta (+ confianca / importancia / falante) e SO a melhor
  *    lembranca vira resposta, numa frase so. Nada de despejar todas
  *    as lembrancas. Se nenhuma passar do limiar minimo de relevancia,
- *    ele admite que nao sabe (em vez de responder com algo parecido,
- *    como memorias de "estude em blocos curtos" para um pedido de
- *    jogo). A busca e feita em uma unica passada sobre fatos e
- *    episodios, nao uma varredura por palavra da pergunta.
+ *    ele tenta GERAR uma resposta com as palavras que ja aprendeu
+ *    (preditor autorregressivo, guloso, ate 20 palavras).
+ * 4. Se a geracao tambem nao conseguir compor nada (assunto
+ *    desconhecido, sem continuacao), ele admite que nao sabe (em
+ *    vez de responder com algo parecido, como memorias de "estude
+ *    em blocos curtos" para um pedido de jogo) e registra a lacuna.
+ * A busca e feita em uma unica passada sobre fatos e episodios, nao
+ * uma varredura por palavra da pergunta.
  * Em pt-BR. */
 #include "communication/dialogue.h"
 
@@ -27,7 +31,9 @@
 #include "cognition/internal_thought.h"
 #include "cognition/self_correction.h"
 #include "cognition/verbal_thought.h"
+#include "language/geracao.h"
 #include "language/semantic_network.h"
+#include "storage/checkpoint.h"
 #include "learning/autonomous_learning.h"
 #include "learning/continuous_learning.h"
 #include "learning/experience.h"
@@ -700,10 +706,31 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
         confianca = 0.9f;
         snprintf(contexto, sizeof contexto, "%s", rascunho);
     } else {
-        /* (3) Melhor lembranca: fatos e episodios ranqueados. */
+        /* (3) Melhor lembranca: fatos e episodios ranqueados. Se
+         * nenhuma passar do limiar, tenta GERAR uma resposta com
+         * as palavras que o cerebro ja aprendeu (preditor
+         * autorregressivo); so cai em "nao sei" se a geracao
+         * tambem nao conseguir compor nada. A resposta gerada tem
+         * confianca menor que a da memoria (0,5 contra 0,8): ela
+         * compoe sequencias aprendidas, nao recupera um fato. */
+        int gerou = 0;
+
         sabia = buscar_melhor_resposta(brain, input, rascunho,
                                        sizeof rascunho);
-        confianca = sabia ? 0.8f : 0.2f;
+        if (!sabia) {
+            /* Preditor vazio (ex.: cerebro carregado de um
+             * checkpoint, que nao salva os bigramas): reconstrói
+             * os bigramas dos episodios antes de gerar. So aqui,
+             * nunca na carga — ver checkpoint.h. */
+            if (brain->autoreg != NULL &&
+                autoreg_pair_count(brain->autoreg) == 0) {
+                checkpoint_reconstruir_bigramas(brain);
+            }
+            gerou = geracao_responder(brain->autoreg, input, rascunho,
+                                      sizeof rascunho);
+            sabia = gerou;
+        }
+        confianca = sabia ? (gerou ? 0.5f : 0.8f) : 0.2f;
         snprintf(contexto, sizeof contexto, "%s", rascunho);
     }
 

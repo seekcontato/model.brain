@@ -128,7 +128,7 @@ static int cp_is_letter(unsigned int cp) {
 
 /* Divide o texto em palavras (letras apenas, em minusculas).
  * Devolve a quantidade de palavras (ate max_words). */
-static int split_words_lower(const char *text, char words[][64],
+int autoreg_dividir_palavras(const char *text, char words[][64],
                              int max_words) {
     int count = 0;
     size_t i = 0;
@@ -213,7 +213,7 @@ void autoreg_train_text(AutoReg *ar, const char *text) {
     if (ar == NULL || ar->lex == NULL || text == NULL) {
         return;
     }
-    n = split_words_lower(text, words, 256);
+    n = autoreg_dividir_palavras(text, words, 256);
     for (i = 0; i + 1 < n; i++) {
         unsigned long prev = lexicon_add_word(ar->lex, words[i]);
         unsigned long next = lexicon_add_word(ar->lex, words[i + 1]);
@@ -344,6 +344,14 @@ unsigned int autoreg_pair_count(const AutoReg *ar) {
         return 0;
     }
     return ar->count;
+}
+
+void autoreg_limpar(AutoReg *ar)
+{
+    if (ar == NULL) {
+        return;
+    }
+    ar->count = 0;
 }
 
 void autoreg_restore_pair(AutoReg *ar, const char *prev_word,

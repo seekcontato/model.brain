@@ -27,7 +27,11 @@ referência v1.0 em [`../PLANO.md`](../PLANO.md).
 > As **respostas** usam a melhor lembrança (ranqueada por relevância:
 > palavras em comum + confiança + recência), numa frase só, sem listar
 > várias memórias; abaixo do limiar mínimo de relevância o cérebro
-> diz "não sei" em vez de trazer uma memória sem relação. Ele sabe
+> tenta **gerar** uma resposta com as palavras que já aprendeu
+> (preditor autorregressivo, guloso, até 20 palavras, com trava de
+> assunto desconhecido) e só diz "não sei" se a geração também não
+> conseguir compor nada. A geração compõe sequências aprendidas e
+> pode errar o sentido — é um gerador, não um oráculo. Ele sabe
 > quem é (Cérebro Neural, criado pelo Sergio) e responde saudações
 > ("oi", "olá", "bom dia") com uma saudação de volta.
 >
@@ -289,6 +293,7 @@ Roda 8 binários de teste (790 testes no total):
 | `test_autonomous` (110) | Aprendizado autônomo: ler texto/arquivo/pasta, fatos "é/são/de", lixo ignorado, lacuna registrada e resolvida, limites |
 | `test_training` (45) | Treino: épocas reforçam repetidos, consolidação, progresso não piora, etapas (parar e retomar = direto), limites, antes/depois |
 | `test_respostas` (68) | Respostas melhores: melhor lembrança vence, limiar de relevância ("não sei"), identidade, saudações, checkpoint antigo, desempenho |
+| `test_geracao` (49) | Resposta generativa: gerar com palavras aprendidas, trava de assunto desconhecido, término (máx. 20 palavras, sem loop/repetição), "como vc pode", geração após carregar checkpoint v1 |
 
 > **Compatibilidade de checkpoints:** o formato do checkpoint não
 > mudou (mesma versão do `networks.bin`, mesmos arquivos). Um

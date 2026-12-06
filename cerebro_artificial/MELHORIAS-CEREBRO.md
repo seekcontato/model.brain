@@ -1,14 +1,74 @@
 # MELHORIAS — Cérebro Neural Artificial
 
 Registro do que foi implementado por etapa do plano de referência v1.0
-([`../PLANO.md`](../PLANO.md)), com os números de testes. Versão 1.0.0.
+([`../PLANO.md`](../PLANO.md)), com os números de testes. Versão 1.1.0.
 
 ## Resumo
 
 - Linguagem: **C11**, só biblioteca padrão + Pthreads.
 - Compilação: `make` com `-std=c11 -Wall -Wextra -O2` — **0 erros, 0 warnings**.
-- Testes: **790/790 passaram** (`make test`): 567 das etapas 1–10 + 110 do aprendizado autônomo + 45 do modo de treino + 68 das respostas melhores.
+- Testes: **839/839 passaram** (`make test`): 567 das etapas 1–10 + 110 do aprendizado autônomo + 45 do modo de treino + 68 das respostas melhores + 49 da resposta generativa.
 - Nada publicado no GitHub (publicação separada, depois).
+
+## Resposta generativa (novo)
+
+O cérebro agora **compõe frases com as palavras que já aprendeu**,
+em vez de só lembrar uma frase pronta ou dizer "não sei". A ordem
+da resposta virou:
+
+1. **Saudação e identidade** (como antes, direto).
+2. **Melhor lembrança** (como antes, limiar 2,0).
+3. **Geração:** se nenhuma lembrança passar do limiar, o preditor
+   autorregressivo (bigramas) gera uma frase a partir das palavras
+   da pergunta, seguindo a continuação mais provável (gulosa).
+4. **"Não sei" + lacuna** (como antes) se a geração também não
+   conseguir compor nada.
+
+- **Sementes:** palavras de conteúdo da pergunta, da última para a
+  primeira (o tópico costuma estar no fim), e depois as demais
+  palavras conhecidas. Verbos lexicais valem como semente ("como vc
+  pode" usa "pode") — só artigos, preposições, pronomes, palavras
+  de pergunta e auxiliares não são semente.
+- **Paradas:** no máximo 20 palavras, mínimo 3; para quando não há
+  continuação conhecida, quando a confiança da previsão cai abaixo
+  de 0,10, quando o par (anterior → próxima) se repete (ciclo: "o
+  gato o gato...") ou antes da mesma palavra 3 vezes seguidas. A
+  frase sai com a primeira letra maiúscula e ponto final.
+- **Trava de assunto desconhecido:** se a pergunta tem uma palavra
+  de conteúdo que o cérebro nunca viu, a geração nem tenta —
+  "qual é a capital do japão?" continua "não sei" (e não vira
+  "capital é paris" só porque "capital" é conhecido). A confiança
+  da resposta gerada é 0,5 (memória: 0,8).
+- **Checkpoint carregado também gera:** o checkpoint não salva os
+  bigramas (`networks.bin` v1 não tem esse dado), então o diálogo
+  reconstrói os bigramas dos episódios na primeira resposta que
+  precisar do preditor (`checkpoint_reconstruir_bigramas`, só
+  episódios "Aprendeu: ..."). Logs de conversa ("Usuário: ...")
+  não alimentam o preditor — senão a própria pergunta viraria
+  vocabulário conhecido e o cérebro ecoaria perguntas. A
+  reconstrução é preguiçosa e só no chat: reconstruir em todo
+  `brain_load` somaria +1 aos bigramas a cada retomada de treino e
+  quebraria a igualdade entre treino direto e treino em etapas
+  (os fatos gerariam bigramas que nunca ocorreram nas frases,
+  como "capital → de"). O formato do checkpoint **não mudou**.
+- **Honestidade técnica:** a geração é um bigrama guloso — ela só
+  repete sequências que já viu, seguindo a cadeia mais forte a
+  partir da semente. Ela pode compor uma frase gramaticalmente
+  plausível mas com o sentido errado (ex.: responder "Gato dorme
+  no sofá." para "o que o gato come?"). É um gerador, não um
+  oráculo: a resposta gerada não é garantia de resposta correta.
+  A memória continua vencendo sempre que há lembrança forte — a
+  geração só entra quando não há.
+
+Antes/depois (binário real, mesmo corpus de 5 frases):
+
+| Pergunta | Antes | Depois |
+| --- | --- | --- |
+| o que o gato come? | "Não sei responder isso ainda, Senhor." | "Gato dorme no sofá." (gerada) |
+| como vc pode | "Não sei responder isso ainda, Senhor." | "Pode me ajudar." (gerada; teste com o corpus de diálogos) |
+| qual é a capital do japão? | "Não sei responder isso ainda, Senhor." | "Não sei responder isso ainda, Senhor." (trava de assunto desconhecido) |
+| qual é a capital da frança? | "a capital da frança é paris." (memória) | "a capital da frança é paris." (memória, sem mudar) |
+| quem te criou? | "Fui criado pelo Sergio, Senhor." | "Fui criado pelo Sergio, Senhor." (sem mudar) |
 
 ## Respostas melhores (novo)
 

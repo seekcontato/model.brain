@@ -15,6 +15,7 @@
 #include "storage/checkpoint.h"
 
 #include "core/brain.h"
+#include "language/autoregressive.h"
 #include "language/lexical_network.h"
 #include "language/semantic_network.h"
 #include "memory/distributed_memory.h"
@@ -235,6 +236,57 @@ static void carregar_conhecimento(Brain *brain, const char *dir)
             }
         }
         fclose(f);
+    }
+}
+
+/* Treina os bigramas de um episodio salvo: tira o prefixo
+ * ("Aprendeu: ") e treina o texto. Logs de conversa ("Usuário: ...
+ * | Resposta: ...") NAO alimentam o preditor: eles sao o registro
+ * do que foi perguntado e respondido, nao conteudo aprendido. Se
+ * entrassem, a propria pergunta viraria vocabulario conhecido (e a
+ * trava de assunto desconhecido deixaria de funcionar) e o cerebro
+ * passaria a ecoar perguntas como resposta. */
+static void treinar_episodio(Brain *brain, const char *texto)
+{
+    const char *p = texto;
+
+    if (strncmp(p, "Usuário: ", 10) == 0) {
+        return;
+    }
+    if (strncmp(p, "Aprendeu: ", 10) == 0) {
+        autoreg_train_text(brain->autoreg, p + 10);
+        return;
+    }
+    autoreg_train_text(brain->autoreg, p);
+}
+
+/* Reconstrói os bigramas autorregressivos a partir dos episodios
+ * salvos. O checkpoint NAO salva os bigramas (networks.bin v1 nao
+ * tem esse dado): sem isso, um cerebro carregado teria o preditor
+ * vazio e a geracao de respostas nunca funcionaria com um
+ * checkpoint antigo. Nao muda o formato do checkpoint — so
+ * re-treina em memoria com o que ja estava salvo.
+ *
+ * So episodios, nao fatos: os fatos ("capital de frança") gerariam
+ * bigramas que nunca ocorreram nas frases aprendidas ("capital ->
+ * de", "capital -> é") e inflariam as contagens a cada carga,
+ * quebrando a igualdade entre treino direto e treino em etapas.
+ * Todo fato tem o seu episodio ("Aprendeu: ..."), entao nada se
+ * perde: os bigramas sao os das frases que o cerebro realmente
+ * leu. A carga substitui o conhecimento (como o lexico), por isso
+ * os pares comecam do zero. */
+void checkpoint_reconstruir_bigramas(Brain *brain)
+{
+    unsigned int i = 0;
+
+    if (brain == NULL || brain->autoreg == NULL) {
+        return;
+    }
+    autoreg_limpar(brain->autoreg);
+    if (brain->episodic != NULL) {
+        for (i = 0; i < brain->episodic->count; i++) {
+            treinar_episodio(brain, brain->episodic->episodes[i].text);
+        }
     }
 }
 

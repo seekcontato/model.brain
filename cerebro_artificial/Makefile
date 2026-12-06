@@ -23,6 +23,7 @@ MODULE_SRCS = \
 	language/syntax_network.c \
 	language/word_generator.c \
 	language/autoregressive.c \
+	language/geracao.c \
 	memory/distributed_memory.c \
 	memory/episodic_memory.c \
 	memory/semantic_memory.c \
@@ -66,7 +67,8 @@ TESTES = \
 	build/test_brain \
 	build/test_autonomous \
 	build/test_training \
-	build/test_respostas
+	build/test_respostas \
+	build/test_geracao
 
 .PHONY: all test clean
 
@@ -90,6 +92,7 @@ test: $(TESTES)
 	./build/test_autonomous
 	./build/test_training
 	./build/test_respostas
+	./build/test_geracao
 
 clean:
 	rm -rf build treino_teste_* treino_teste_corpus.txt
