@@ -7,8 +7,62 @@ Registro do que foi implementado por etapa do plano de referência v1.0
 
 - Linguagem: **C11**, só biblioteca padrão + Pthreads.
 - Compilação: `make` com `-std=c11 -Wall -Wextra -O2` — **0 erros, 0 warnings**.
-- Testes: **720/720 passaram** (`make test`): 566 das etapas 1–10 + 109 do aprendizado autônomo + 45 do modo de treino.
+- Testes: **790/790 passaram** (`make test`): 567 das etapas 1–10 + 110 do aprendizado autônomo + 45 do modo de treino + 68 das respostas melhores.
 - Nada publicado no GitHub (publicação separada, depois).
+
+## Respostas melhores (novo)
+
+O diálogo (`communication/dialogue.c`) foi reescrito para responder
+com a **melhor lembrança**, numa frase só:
+
+- **Ranking:** fatos e episódios são ranqueados numa única passada
+  por relevância — palavras em comum com a pergunta (com casamento
+  por radical: mesma palavra ou 4 letras iniciais iguais, sem
+  acento), confiança do fato e recência (o mais recente desempata).
+  A relação "de" vale menos (parte-de não responde "o que é?") e
+  perguntas passadas ("Você: ...", "Pessoa: ...") e logs de conversa
+  ("Usuário: ...") nunca viram resposta.
+- **Limiar de relevância:** abaixo de 2,0 pontos o cérebro diz
+  "não sei" em vez de trazer qualquer coisa parecida. Um fato só
+  responde com 1 palavra em comum quando a pergunta tem uma única
+  palavra de conteúdo ("o que é o cachorro?"); com 2+ palavras,
+  1 em comum não basta — "qual é a capital do japão?" não responde
+  mais "capital é paris". O pedido de Need for Speed não traz mais
+  memórias de "estude em blocos curtos".
+- **Identidade:** conhecimento inicial do cérebro (não depende de
+  treino): "quem é você?" → "Eu sou o Cérebro Neural, Senhor.";
+  "quem te criou?" → "Fui criado pelo Sergio, Senhor."
+- **Saudações:** "oi", "olá", "eai", "bom dia", "boa tarde",
+  "boa noite" (maiúsculas/minúsculas) recebem uma saudação de volta,
+  não "não sei". Saudações com mais texto ("oi tudo bem") continuam
+  buscando a memória — e respondem com a melhor frase aprendida.
+- **Desempenho:** pré-filtro por prefixo de 4 letras (strstr no texto
+  dobrado) antes de tokenizar cada episódio: a maioria dos episódios
+  é descartada sem comparar palavras. Medido com ~1.008 episódios,
+  1.200 respostas: **antes ~0,70 ms/resposta, depois ~0,47 ms/resposta**
+  (na VM; o teste `test_respostas` mede 0,48 ms com 1.302 episódios
+  e exige menos de 20 ms por resposta, folga para o telefone).
+- **Compatibilidade de checkpoints (não zera o treino):** o formato
+  do checkpoint **não mudou** — mesma versão do `networks.bin`
+  (`NEURAL_STORAGE_VERSION == 1`), mesmos arquivos
+  (`networks.bin`, `vocabulary.txt`, `facts.txt`, `episodes.txt`,
+  `concepts.txt`, `relations.txt`, `brain.json`). Checkpoints salvos
+  pela versão anterior continuam carregando; `test_respostas` inclui
+  um teste que monta um checkpoint no formato antigo (v1) e o carrega
+  na versão nova, conferindo léxico, fatos, episódios e a resposta.
+  O treino fica na pasta do checkpoint (no telefone do usuário), não
+  no código — `git pull` não apaga os checkpoints.
+
+Antes/depois (binário real, mesmo corpus de 10 frases):
+
+| Pergunta | Antes | Depois |
+| --- | --- | --- |
+| quem te criou? | despejava "Você: Quem é você / Quem criou você" | "Fui criado pelo Sergio, Senhor." |
+| oi tudo bem | "Assistente: Tudo bem, obrigado" duas vezes | "tudo bem, obrigado." |
+| oi | "Não sei responder isso ainda, Senhor." | "Olá, Senhor." |
+| need for speed... | memórias sem relação ("estude em blocos curtos") | "Não sei responder isso ainda, Senhor." |
+| qual é a capital da frança? | fato certo enterrado num despejo | "a capital da frança é paris." |
+| qual é a capital do japão? | "capital é paris" (errado) | "Não sei responder isso ainda, Senhor." |
 
 ## Aprendizado autônomo (novo)
 

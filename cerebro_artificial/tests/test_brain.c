@@ -235,8 +235,10 @@ static void teste_checkpoint(void)
     /* A rede linguistica voltou do networks.bin. */
     TESTE(region_total_neurons(b2->linguistic) == neuronios_antes);
     TESTE(region_total_neurons(b2->linguistic) > 0);
-    /* O cerebro carregado continua funcional. */
-    TESTE(dialogue_respond(b2, "olá", resposta, sizeof resposta) == 0);
+    /* O cerebro carregado continua funcional: agora "olá" e uma
+     * saudacao e recebe resposta (antes era "nao sei"). */
+    TESTE(dialogue_respond(b2, "olá", resposta, sizeof resposta) == 1);
+    TESTE(strstr(resposta, "Olá") != NULL);
     TESTE(resposta[0] != '\0');
     brain_destroy(b2);
 

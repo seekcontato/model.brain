@@ -24,6 +24,12 @@ referência v1.0 em [`../PLANO.md`](../PLANO.md).
 > corpus com medida de progresso por época, consolidação de padrões
 > repetidos para a memória semântica e treino em etapas com pausa e
 > retomada — sempre no mesmo cérebro que responde no chat.
+> As **respostas** usam a melhor lembrança (ranqueada por relevância:
+> palavras em comum + confiança + recência), numa frase só, sem listar
+> várias memórias; abaixo do limiar mínimo de relevância o cérebro
+> diz "não sei" em vez de trazer uma memória sem relação. Ele sabe
+> quem é (Cérebro Neural, criado pelo Sergio) e responde saudações
+> ("oi", "olá", "bom dia") com uma saudação de volta.
 >
 > Simulação simplificada: os "neurônios" são unidades de estado contínuo
 > (não há disparos elétricos simulados — spiking neurons ficam para uma
@@ -271,7 +277,7 @@ o estado salvo e avisa o motivo — depois é só retomar.
 make test
 ```
 
-Roda 7 binários de teste (720 testes no total):
+Roda 8 binários de teste (790 testes no total):
 
 | Teste | Cobre |
 | --- | --- |
@@ -279,9 +285,16 @@ Roda 7 binários de teste (720 testes no total):
 | `test_language` (129) | Alfabeto Breg, caracteres, léxico, morfologia, semântica, sintaxe, criação lexical, autorregressão |
 | `test_memory` (67) | Memória distribuída, episódica, semântica, associativa, consolidação, esquecimento |
 | `test_learning` (136) | Plasticidade, neurogênese, poda, aprendizado contínuo, metabolismo, intenções, raciocínio, pensamento duplo, autocorreção |
-| `test_brain` (82) | Integração: aprender, responder, não saber, tick, checkpoint, diálogo |
-| `test_autonomous` (109) | Aprendizado autônomo: ler texto/arquivo/pasta, fatos "é/são/de", lixo ignorado, lacuna registrada e resolvida, limites |
+| `test_brain` (83) | Integração: aprender, responder, não saber, tick, checkpoint, diálogo |
+| `test_autonomous` (110) | Aprendizado autônomo: ler texto/arquivo/pasta, fatos "é/são/de", lixo ignorado, lacuna registrada e resolvida, limites |
 | `test_training` (45) | Treino: épocas reforçam repetidos, consolidação, progresso não piora, etapas (parar e retomar = direto), limites, antes/depois |
+| `test_respostas` (68) | Respostas melhores: melhor lembrança vence, limiar de relevância ("não sei"), identidade, saudações, checkpoint antigo, desempenho |
+
+> **Compatibilidade de checkpoints:** o formato do checkpoint não
+> mudou (mesma versão do `networks.bin`, mesmos arquivos). Um
+> checkpoint salvo por uma versão anterior continua carregando
+> (`--carregar <dir>` ou `/salvar` + abrir de novo) — o treino
+> que você já fez não se perde quando o programa é atualizado.
 
 ## Estrutura do projeto
 

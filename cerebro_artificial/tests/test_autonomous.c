@@ -180,8 +180,9 @@ static void teste_lacuna(void)
                         sizeof resposta) == 0);
     TESTE(gaps_count(b->gaps) == 1);
     TESTE(gaps_get(b->gaps, 0)->times_asked == 2);
-    /* "olá" nao e pergunta: nao vira lacuna. */
-    TESTE(brain_respond(b, "olá", resposta, sizeof resposta) == 0);
+    /* "olá" e saudacao (respondida) e nao e pergunta: nao vira lacuna. */
+    TESTE(brain_respond(b, "olá", resposta, sizeof resposta) == 1);
+    TESTE(strstr(resposta, "Olá") != NULL);
     TESTE(gaps_count(b->gaps) == 1);
     /* Ler o texto com a resposta resolve a lacuna. */
     auto_stats_init(&stats);

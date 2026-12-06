@@ -65,7 +65,8 @@ TESTES = \
 	build/test_learning \
 	build/test_brain \
 	build/test_autonomous \
-	build/test_training
+	build/test_training \
+	build/test_respostas
 
 .PHONY: all test clean
 
@@ -88,6 +89,7 @@ test: $(TESTES)
 	./build/test_brain
 	./build/test_autonomous
 	./build/test_training
+	./build/test_respostas
 
 clean:
 	rm -rf build treino_teste_* treino_teste_corpus.txt
