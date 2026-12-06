@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "cognition/internal_thought.h"
 #include "communication/dialogue.h"
@@ -153,16 +154,56 @@ static void teste_tick(void)
     brain_destroy(b);
 }
 
+/* ---------- Diretorio portatil para o teste de checkpoint ---------- */
+
+/* Monta um caminho de teste: $TMPDIR/<nome> quando existir, senao
+ * ./<nome> no diretorio atual. No Termux o /tmp pode nao existir ou
+ * nao ser gravavel, por isso o caminho nao e fixo em /tmp. */
+static void caminho_teste(char *dst, size_t dst_size, const char *nome)
+{
+    const char *tmp = getenv("TMPDIR");
+
+    if (tmp != NULL && tmp[0] != '\0') {
+        snprintf(dst, dst_size, "%s/%s", tmp, nome);
+    } else {
+        snprintf(dst, dst_size, "./%s", nome);
+    }
+}
+
+/* Remove os arquivos de um checkpoint de teste e o diretorio
+ * (melhor esforco: ignora falhas). */
+static void remover_diretorio_teste(const char *dir)
+{
+    static const char *arquivos[] = {
+        "networks.bin", "vocabulary.txt", "facts.txt", "episodes.txt",
+        "concepts.txt", "relations.txt", "brain.json", NULL
+    };
+    int i = 0;
+
+    for (i = 0; arquivos[i] != NULL; i++) {
+        char caminho[1024];
+
+        snprintf(caminho, sizeof caminho, "%s/%s", dir, arquivos[i]);
+        remove(caminho);
+    }
+    rmdir(dir);
+}
+
 /* ---------- Checkpoint: salvar, destruir, carregar ---------- */
 
 static void teste_checkpoint(void)
 {
-    const char *dir = "/tmp/cerebro_teste_checkpoint";
+    char dir[1024];
+    char inexistente[1024];
     Brain *b = brain_create("Teste");
     Brain *b2 = NULL;
     unsigned long tick_salvo = 0;
     unsigned int neuronios_antes = 0;
     char resposta[1024];
+
+    caminho_teste(dir, sizeof dir, "cerebro_teste_checkpoint");
+    caminho_teste(inexistente, sizeof inexistente,
+                  "cerebro_diretorio_inexistente");
 
     TESTE(b != NULL);
     if (b == NULL) {
@@ -202,9 +243,10 @@ static void teste_checkpoint(void)
     b2 = brain_create("Outro");
     TESTE(b2 != NULL);
     if (b2 != NULL) {
-        TESTE(brain_load(b2, "/tmp/cerebro_diretorio_inexistente") == 0);
+        TESTE(brain_load(b2, inexistente) == 0);
         brain_destroy(b2);
     }
+    remover_diretorio_teste(dir);
 }
 
 /* ---------- Dialogo completo via dialogue_respond ---------- */

@@ -12,6 +12,7 @@
 #include "cognition/self_correction.h"
 #include "cognition/verbal_thought.h"
 #include "language/semantic_network.h"
+#include "learning/autonomous_learning.h"
 #include "learning/continuous_learning.h"
 #include "learning/experience.h"
 #include "memory/episodic_memory.h"
@@ -120,14 +121,21 @@ static int montar_contexto(Brain *brain, const char *input, char *contexto,
         if (strlen(palavras[i]) < 3) {
             continue;
         }
-        /* Fatos: "X é Y". */
-        if (semmem_query(brain->semmem, palavras[i], "é", objeto,
-                         (int)sizeof objeto)) {
-            char pedaco[160];
+        /* Fatos: "X é Y", "X são Y" e "X de Y". */
+        {
+            static const char *relacoes[] = { "é", "são", "de", NULL };
+            int r = 0;
 
-            snprintf(pedaco, sizeof pedaco, "%.60s é %.60s. ", palavras[i],
-                     objeto);
-            anexar(contexto, contexto_tamanho, pedaco);
+            for (r = 0; relacoes[r] != NULL; r++) {
+                if (semmem_query(brain->semmem, palavras[i], relacoes[r],
+                                 objeto, (int)sizeof objeto)) {
+                    char pedaco[160];
+
+                    snprintf(pedaco, sizeof pedaco, "%.60s %s %.60s. ",
+                             palavras[i], relacoes[r], objeto);
+                    anexar(contexto, contexto_tamanho, pedaco);
+                }
+            }
         }
         /* Conceitos relacionados na rede semantica. */
         n_rel = semnet_related(brain->semnet, palavras[i], relacionados, 8);
@@ -230,7 +238,15 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
     learning_submit_experience(brain->learning, input, EXP_FEEDBACK, 0.5f,
                                brain->tick);
 
-    /* (7) Metabolismo de volta ao repouso. */
+    /* (7) Curiosidade funcional: se nao soube responder uma pergunta,
+     * registra a pergunta como lacuna de conhecimento (com uma
+     * intencao de aprendizado). A lacuna e resolvida quando um texto
+     * lido depois trouxer a resposta. */
+    if (!sabia) {
+        auto_register_gap(brain, input);
+    }
+
+    /* (8) Metabolismo de volta ao repouso. */
     metabolism_set_state(brain->metabolism, MET_REST);
     metabolism_recover(brain->metabolism, 0.1f);
     brain->cognitive_state.verbal_thought_active = 1;

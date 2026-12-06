@@ -41,6 +41,8 @@ MODULE_SRCS = \
 	learning/plasticity.c \
 	learning/neurogenesis.c \
 	learning/neural_death.c \
+	learning/knowledge_gap.c \
+	learning/autonomous_learning.c \
 	metabolism/cognitive_metabolism.c \
 	metabolism/energy_budget.c \
 	metabolism/activity_control.c \
@@ -60,7 +62,8 @@ TESTES = \
 	build/test_language \
 	build/test_memory \
 	build/test_learning \
-	build/test_brain
+	build/test_brain \
+	build/test_autonomous
 
 .PHONY: all test clean
 
@@ -81,6 +84,7 @@ test: $(TESTES)
 	./build/test_memory
 	./build/test_learning
 	./build/test_brain
+	./build/test_autonomous
 
 clean:
 	rm -rf build

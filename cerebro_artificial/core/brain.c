@@ -185,8 +185,9 @@ Brain *brain_create(const char *name)
     brain->verbal = verbal_create();
     brain->internal = internal_create();
     brain->intentions = intention_manager_create(5);
+    brain->gaps = gaps_create();
     if (brain->verbal == NULL || brain->internal == NULL ||
-        brain->intentions == NULL) {
+        brain->intentions == NULL || brain->gaps == NULL) {
         goto falhou;
     }
 
@@ -233,6 +234,10 @@ void brain_destroy(Brain *brain)
     if (brain->intentions != NULL) {
         intention_manager_destroy(brain->intentions);
         brain->intentions = NULL;
+    }
+    if (brain->gaps != NULL) {
+        gaps_destroy(brain->gaps);
+        brain->gaps = NULL;
     }
     if (brain->internal != NULL) {
         internal_destroy(brain->internal);

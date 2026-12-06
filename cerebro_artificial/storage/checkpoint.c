@@ -30,21 +30,41 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
-/* Garante que o diretorio existe (cria se preciso). Devolve 1 se ok. */
+/* Garante que o diretorio existe (cria se preciso). Devolve 1 se ok.
+ * Estilo mkdir -p: cria cada componente pai que faltar. Sem isso,
+ * salvar num caminho cujo pai nao existe (ex.: /tmp inexistente ou
+ * sem gravacao no Termux) falhava com ENOENT e derrubava o save
+ * inteiro. EEXIST em um componente e tolerado; se no fim o caminho
+ * nao for um diretorio, devolve 0. */
 static int garantir_diretorio(const char *dir)
 {
     struct stat st;
+    char copia[1024];
+    size_t i = 0;
 
-    if (dir == NULL || dir[0] == '\0') {
+    if (dir == NULL || dir[0] == '\0' || strlen(dir) >= sizeof copia) {
         return 0;
     }
     if (stat(dir, &st) == 0) {
         return S_ISDIR(st.st_mode) ? 1 : 0;
     }
-    if (mkdir(dir, 0755) == 0) {
+    snprintf(copia, sizeof copia, "%s", dir);
+    for (i = 1; copia[i] != '\0'; i++) {
+        if (copia[i] == '/') {
+            copia[i] = '\0';
+            if (mkdir(copia, 0755) != 0 && errno != EEXIST) {
+                return 0;
+            }
+            copia[i] = '/';
+        }
+    }
+    if (mkdir(copia, 0755) == 0) {
         return 1;
     }
-    return errno == EEXIST ? 1 : 0;
+    if (errno == EEXIST) {
+        return stat(dir, &st) == 0 && S_ISDIR(st.st_mode) ? 1 : 0;
+    }
+    return 0;
 }
 
 /* Monta "dir/arquivo" em destino. */

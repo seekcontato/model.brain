@@ -24,6 +24,7 @@
 #include "cognition/intention.h"
 #include "learning/experience.h"
 #include "learning/continuous_learning.h"
+#include "learning/knowledge_gap.h"
 #include "metabolism/cognitive_metabolism.h"
 #include "security/permissions.h"
 #include "security/limits.h"
@@ -51,6 +52,7 @@ typedef struct Brain {
     VerbalThought *verbal;
     InternalThought *internal;
     IntentionManager *intentions;
+    KnowledgeGaps *gaps; /* lacunas de conhecimento (curiosidade) */
     CognitiveState cognitive_state;
     /* Aprendizado e metabolismo. */
     LearningEngine *learning;

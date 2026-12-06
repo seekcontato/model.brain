@@ -1,0 +1,939 @@
+/* autonomous_learning.c - Aprendizado autonomo do Cerebro Neural.
+ * Implementacao conforme learning/autonomous_learning.h.
+ * Em pt-BR. */
+#include "learning/autonomous_learning.h"
+
+#include "language/semantic_network.h"
+#include "learning/knowledge_gap.h"
+#include "memory/episodic_memory.h"
+#include "memory/semantic_memory.h"
+
+#include <ctype.h>
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+/* Tamanho maximo de uma frase acumulada durante a leitura. Frases
+ * maiores sao truncadas (o resto ate o terminador e descartado). */
+#define FRASE_TAMANHO_MAX 2048
+/* Tamanho do bloco de leitura de arquivos. */
+#define BLOCO_LEITURA 4096
+
+/* ---------- Utilidades de texto ---------- */
+
+/* 1 se o byte faz parte de uma palavra (letra ASCII, digito ou byte
+ * acentuado UTF-8). Mesmo criterio do dialogo. */
+static int eh_letra_palavra(unsigned char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c >= 0x80;
+}
+
+/* 1 se o byte e uma letra de verdade (sem digitos). */
+static int eh_letra(unsigned char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0x80;
+}
+
+/* Remove um caractere UTF-8 cortado no fim da string (se houver). */
+static void cortar_utf8_incompleto(char *s)
+{
+    size_t n = strlen(s);
+    size_t i = n;
+    unsigned char lead = 0;
+    int need = 0;
+
+    if (n == 0) {
+        return;
+    }
+    while (i > 0 && ((unsigned char)s[i - 1] & 0xC0) == 0x80) {
+        i--;
+    }
+    if (i == 0) {
+        return;
+    }
+    lead = (unsigned char)s[i - 1];
+    need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+    if (need > 1 && n - (i - 1) < (size_t)need) {
+        s[i - 1] = '\0';
+    }
+}
+
+/* Divide a frase em palavras minusculas (ate max_tokens).
+ * Devolve a quantidade. */
+static int tokenizar(const char *frase, char tokens[][64], int max_tokens)
+{
+    int total = 0;
+    const char *p = frase;
+
+    if (frase == NULL) {
+        return 0;
+    }
+    while (*p != '\0' && total < max_tokens) {
+        char buf[64];
+        size_t n = 0;
+
+        while (*p != '\0' && !eh_letra_palavra((unsigned char)*p)) {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        while (*p != '\0' && eh_letra_palavra((unsigned char)*p) &&
+               n + 1 < sizeof buf) {
+            char c = *p;
+
+            if (c >= 'A' && c <= 'Z') {
+                c = (char)(c - 'A' + 'a');
+            }
+            buf[n++] = c;
+            p++;
+        }
+        while (*p != '\0' && eh_letra_palavra((unsigned char)*p)) {
+            p++;
+        }
+        buf[n] = '\0';
+        cortar_utf8_incompleto(buf);
+        if (n > 0) {
+            snprintf(tokens[total], 64, "%s", buf);
+            total++;
+        }
+    }
+    return total;
+}
+
+/* 1 se a palavra e um artigo. */
+static int eh_artigo(const char *palavra)
+{
+    static const char *artigos[] = {
+        "o", "a", "os", "as", "um", "uma", "uns", "umas", NULL
+    };
+    int i = 0;
+
+    for (i = 0; artigos[i] != NULL; i++) {
+        if (strcmp(palavra, artigos[i]) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* 1 se a palavra e "de" ou uma contracao (da, do, das, dos). */
+static int eh_preposicao_de(const char *palavra)
+{
+    return strcmp(palavra, "de") == 0 || strcmp(palavra, "da") == 0 ||
+           strcmp(palavra, "do") == 0 || strcmp(palavra, "das") == 0 ||
+           strcmp(palavra, "dos") == 0;
+}
+
+/* 1 se a palavra tem conteudo para associacao (nao e stopword). */
+static int eh_palavra_conteudo(const char *palavra)
+{
+    static const char *stopwords[] = {
+        "o", "a", "os", "as", "um", "uma", "uns", "umas",
+        "de", "da", "do", "das", "dos", "em", "no", "na", "nos", "nas",
+        "por", "pelo", "pela", "pelos", "pelas", "para", "com", "sem",
+        "que", "qual", "como", "onde", "quando", "quem", "é", "são",
+        "e", "ou", "mas", "se", "não", "muito", "mais", "sobre",
+        NULL
+    };
+    int i = 0;
+
+    if (strlen(palavra) < 3) {
+        return 0;
+    }
+    for (i = 0; stopwords[i] != NULL; i++) {
+        if (strcmp(palavra, stopwords[i]) == 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Junta os tokens de inicio (inclusivo) a fim (exclusivo) com espacos. */
+static void juntar_tokens(char tokens[][64], int inicio, int fim,
+                          char *dst, size_t dst_size)
+{
+    int i = 0;
+    size_t usado = 0;
+
+    if (dst_size == 0) {
+        return;
+    }
+    dst[0] = '\0';
+    for (i = inicio; i < fim; i++) {
+        size_t tam = strlen(tokens[i]);
+
+        if (usado > 0 && usado + 1 < dst_size) {
+            dst[usado++] = ' ';
+            dst[usado] = '\0';
+        }
+        if (usado + tam >= dst_size) {
+            tam = dst_size - usado - 1;
+        }
+        memcpy(dst + usado, tokens[i], tam);
+        usado += tam;
+        dst[usado] = '\0';
+        if (usado + 1 >= dst_size) {
+            break;
+        }
+    }
+    cortar_utf8_incompleto(dst);
+}
+
+/* ---------- Extracao de fatos ---------- */
+
+typedef struct {
+    char subject[64];
+    char relation[32];
+    char object[64];
+} FatoExtraido;
+
+/* Primeiro token antes de limite que nao e artigo; "" se nao houver. */
+static void primeiro_sujeito(char tokens[][64], int limite,
+                             char *dst, size_t dst_size)
+{
+    int j = 0;
+
+    dst[0] = '\0';
+    for (j = 0; j < limite; j++) {
+        if (!eh_artigo(tokens[j])) {
+            snprintf(dst, dst_size, "%s", tokens[j]);
+            return;
+        }
+    }
+}
+
+/* Extrai os fatos de uma frase: no maximo 2 (o fato principal "X e Y"
+/"X sao Y" e, quando houver, um fato "X de Y"). Devolve a quantidade.
+ * So registra o que esta escrito: sujeito, relacao e objeto vem da
+ * propria frase, sem completar nem inventar nada. */
+static int extrair_fatos(const char *frase, FatoExtraido *fatos,
+                         int max_fatos)
+{
+    char tokens[32][64];
+    int ntok = 0;
+    int conector = -1;
+    int total = 0;
+    int i = 0;
+
+    if (frase == NULL || fatos == NULL || max_fatos <= 0) {
+        return 0;
+    }
+    ntok = tokenizar(frase, tokens, 32);
+    if (ntok < 3) {
+        return 0;
+    }
+    for (i = 0; i < ntok; i++) {
+        if (strcmp(tokens[i], "é") == 0 || strcmp(tokens[i], "são") == 0) {
+            conector = i;
+            break;
+        }
+    }
+    if (conector > 0 && conector < ntok - 1) {
+        primeiro_sujeito(tokens, conector, fatos[total].subject,
+                         sizeof fatos[total].subject);
+        juntar_tokens(tokens, conector + 1, ntok, fatos[total].object,
+                      sizeof fatos[total].object);
+        snprintf(fatos[total].relation, sizeof fatos[total].relation,
+                 "%s", tokens[conector]);
+        if (fatos[total].subject[0] != '\0' &&
+            fatos[total].object[0] != '\0') {
+            total++;
+        }
+        /* Fato "X de Y" quando o "de" aparece antes do conector:
+         * "A capital da França é Paris" -> (capital, de, frança). */
+        if (total < max_fatos) {
+            for (i = 0; i < conector; i++) {
+                if (!eh_preposicao_de(tokens[i])) {
+                    continue;
+                }
+                {
+                    FatoExtraido *de = &fatos[total];
+
+                    primeiro_sujeito(tokens, i, de->subject,
+                                     sizeof de->subject);
+                    /* Objeto: 1 ou 2 palavras entre o "de" e o
+                     * conector; mais que isso vira ruido. */
+                    if (conector - (i + 1) < 1 ||
+                        conector - (i + 1) > 2) {
+                        break;
+                    }
+                    juntar_tokens(tokens, i + 1, conector, de->object,
+                                  sizeof de->object);
+                    snprintf(de->relation, sizeof de->relation, "de");
+                    if (de->subject[0] != '\0' &&
+                        de->object[0] != '\0') {
+                        total++;
+                    }
+                }
+                break; /* so o primeiro "de" da frase */
+            }
+        }
+        return total;
+    }
+    /* Sem "e"/"sao": tenta um fato "X de Y" simples, com objeto de
+     * uma palavra so ("O livro de João"). */
+    for (i = 1; i < ntok - 1 && total < max_fatos; i++) {
+        if (!eh_preposicao_de(tokens[i])) {
+            continue;
+        }
+        if (ntok - (i + 1) != 1) {
+            break;
+        }
+        primeiro_sujeito(tokens, i, fatos[total].subject,
+                         sizeof fatos[total].subject);
+        snprintf(fatos[total].object, sizeof fatos[total].object, "%s",
+                 tokens[ntok - 1]);
+        snprintf(fatos[total].relation, sizeof fatos[total].relation,
+                 "de");
+        if (fatos[total].subject[0] != '\0' &&
+            fatos[total].object[0] != '\0') {
+            total++;
+        }
+        break; /* so o primeiro "de" da frase */
+    }
+    return total;
+}
+
+/* ---------- Limites de seguranca ---------- */
+
+/* Estimativa de RAM usada pelas estruturas que crescem com o
+ * aprendizado (neuronios, sinapses, lexico, fatos, episodios,
+ * associacoes, conceitos, relacoes e experiencias). */
+static double estimar_ram_mb(const Brain *brain, unsigned int neuronios,
+                             unsigned int sinapses)
+{
+    size_t bytes = 0;
+
+    bytes += (size_t)neuronios * sizeof(Neuron);
+    bytes += (size_t)sinapses * sizeof(Synapse);
+    bytes += (size_t)lexicon_count(brain->lexicon) * sizeof(WordEntry);
+    bytes += (size_t)semmem_count(brain->semmem) * sizeof(Fact);
+    bytes += (size_t)episodic_count(brain->episodic) * sizeof(Episode);
+    bytes += (size_t)assoc_count(brain->assoc) * sizeof(Association);
+    bytes += (size_t)semnet_concept_count(brain->semnet) * sizeof(Concept);
+    bytes += (size_t)semnet_relation_count(brain->semnet) *
+             sizeof(Relation);
+    bytes += (size_t)experience_count(brain->experiences) * 300;
+    return (double)bytes / (1024.0 * 1024.0);
+}
+
+int auto_limites_ok(const Brain *brain, char *motivo, size_t motivo_tamanho)
+{
+    const NeuralRegion *regioes[4];
+    unsigned int neuronios = 0;
+    unsigned int sinapses = 0;
+    double ram_mb = 0.0;
+    int r = 0;
+
+    if (motivo != NULL && motivo_tamanho > 0) {
+        motivo[0] = '\0';
+    }
+    if (brain == NULL) {
+        if (motivo != NULL) {
+            snprintf(motivo, motivo_tamanho, "cérebro nulo");
+        }
+        return 0;
+    }
+    if (!brain->permissions.allow_learning) {
+        if (motivo != NULL) {
+            snprintf(motivo, motivo_tamanho,
+                     "aprendizado desativado nas permissões");
+        }
+        return 0;
+    }
+    regioes[0] = brain->cognitive;
+    regioes[1] = brain->linguistic;
+    regioes[2] = brain->memory_region;
+    regioes[3] = brain->adaptive;
+    for (r = 0; r < 4; r++) {
+        if (regioes[r] != NULL) {
+            neuronios += region_total_neurons(regioes[r]);
+            sinapses += region_total_synapses(regioes[r]);
+        }
+    }
+    if (!limits_check_neurons(&brain->limits, neuronios)) {
+        if (motivo != NULL) {
+            snprintf(motivo, motivo_tamanho,
+                     "limite de neurônios atingido (%u de %u)",
+                     neuronios, brain->limits.max_neurons);
+        }
+        return 0;
+    }
+    if (!limits_check_synapses(&brain->limits, sinapses)) {
+        if (motivo != NULL) {
+            snprintf(motivo, motivo_tamanho,
+                     "limite de sinapses atingido (%u de %u)",
+                     sinapses, brain->limits.max_synapses);
+        }
+        return 0;
+    }
+    ram_mb = estimar_ram_mb(brain, neuronios, sinapses);
+    if (ram_mb >= (double)brain->limits.max_ram_mb) {
+        if (motivo != NULL) {
+            snprintf(motivo, motivo_tamanho,
+                     "limite de RAM estimado atingido (%.1f MB de %u MB)",
+                     ram_mb, brain->limits.max_ram_mb);
+        }
+        return 0;
+    }
+    return 1;
+}
+
+/* ---------- Leitura frase por frase ---------- */
+
+/* Foto das contagens antes de aprender, para medir o que foi novo.
+ * Lacunas resolvidas nao entram aqui: sao contadas diretamente
+ * durante a leitura (uma so fonte de contagem). */
+typedef struct {
+    unsigned int palavras;
+    unsigned int fatos;
+    unsigned int episodios;
+    unsigned int associacoes;
+} FotoContagens;
+
+static void tirar_foto(const Brain *brain, FotoContagens *foto)
+{
+    foto->palavras = lexicon_count(brain->lexicon);
+    foto->fatos = semmem_count(brain->semmem);
+    foto->episodios = episodic_count(brain->episodic);
+    foto->associacoes = assoc_count(brain->assoc);
+}
+
+static void somar_delta(AutoLearnStats *stats, const Brain *brain,
+                        const FotoContagens *antes)
+{
+    unsigned int agora = 0;
+
+    agora = lexicon_count(brain->lexicon);
+    if (agora > antes->palavras) {
+        stats->palavras_novas += agora - antes->palavras;
+    }
+    agora = semmem_count(brain->semmem);
+    if (agora > antes->fatos) {
+        stats->fatos_novos += agora - antes->fatos;
+    }
+    agora = episodic_count(brain->episodic);
+    if (agora > antes->episodios) {
+        stats->episodios_novos += agora - antes->episodios;
+    }
+    agora = assoc_count(brain->assoc);
+    if (agora > antes->associacoes) {
+        stats->associacoes_novas += agora - antes->associacoes;
+    }
+}
+
+/* Estado do leitor de frases: acumula caracteres ate o terminador. */
+typedef struct {
+    Brain *brain;
+    AutoLearnStats *stats;
+    char frase[FRASE_TAMANHO_MAX];
+    size_t n;
+    int somente_lacunas; /* 1: so verifica lacunas, sem aprender */
+    int parou;
+} LeitorFrases;
+
+/* 1 se a frase vale a pena aprender: ao menos 4 bytes, ao menos uma
+ * letra e ao menos 2 palavras. Ignora linhas vazias e lixo (so
+ * pontuacao, so numeros, palavra solta). */
+static int frase_valida(const char *s)
+{
+    size_t len = strlen(s);
+    size_t i = 0;
+    int letras = 0;
+    int palavras = 0;
+    int em_palavra = 0;
+
+    if (len < 4) {
+        return 0;
+    }
+    for (i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+
+        if (eh_letra(c)) {
+            letras++;
+            if (!em_palavra) {
+                palavras++;
+                em_palavra = 1;
+            }
+        } else {
+            em_palavra = 0;
+        }
+    }
+    return letras > 0 && palavras >= 2;
+}
+
+/* Tira os espacos e a pontuacao final das pontas da frase. */
+static void aparar_frase(char *s)
+{
+    size_t inicio = 0;
+    size_t fim = 0;
+    size_t n = 0;
+
+    while (s[inicio] == ' ' || s[inicio] == '\t' || s[inicio] == '\r') {
+        inicio++;
+    }
+    fim = strlen(s);
+    while (fim > inicio && (s[fim - 1] == ' ' || s[fim - 1] == '\t' ||
+                            s[fim - 1] == '\r' || s[fim - 1] == ',' ||
+                            s[fim - 1] == ';' || s[fim - 1] == ':')) {
+        fim--;
+    }
+    n = fim - inicio;
+    if (inicio > 0) {
+        memmove(s, s + inicio, n);
+    }
+    s[n] = '\0';
+}
+
+/* Associa os conceitos de conteudo da frase (palavras que aparecem
+ * juntas na mesma frase, em pares vizinhos). */
+static void associar_conceitos(Brain *brain, char tokens[][64], int ntok)
+{
+    unsigned long ids[8];
+    int n = 0;
+    int i = 0;
+
+    for (i = 0; i < ntok && n < 8; i++) {
+        WordEntry *entrada = NULL;
+
+        if (!eh_palavra_conteudo(tokens[i])) {
+            continue;
+        }
+        entrada = lexicon_find(brain->lexicon, tokens[i]);
+        if (entrada != NULL) {
+            ids[n++] = entrada->id;
+        }
+    }
+    for (i = 0; i + 1 < n; i++) {
+        assoc_add(brain->assoc, ids[i], ids[i + 1], 0.3f);
+    }
+}
+
+/* Aprende de uma frase ja separada e validada. */
+static void aprender_frase(LeitorFrases *leitor, const char *frase)
+{
+    Brain *brain = leitor->brain;
+    FatoExtraido fatos[2];
+    int n_fatos = 0;
+    int i = 0;
+
+    if (leitor->parou) {
+        return;
+    }
+    n_fatos = extrair_fatos(frase, fatos, 2);
+    if (leitor->somente_lacunas) {
+        for (i = 0; i < n_fatos; i++) {
+            int resolvidas = gaps_check_fact(brain->gaps, fatos[i].subject,
+                                            fatos[i].relation,
+                                            fatos[i].object,
+                                            brain->intentions);
+            if (resolvidas > 0) {
+                leitor->stats->lacunas_resolvidas +=
+                    (unsigned int)resolvidas;
+            }
+        }
+        return;
+    }
+    /* Limite de seguranca: para de aprender (nao aprende esta frase
+     * nem as proximas) e guarda o motivo. */
+    if (!auto_limites_ok(brain, leitor->stats->motivo_limite,
+                         sizeof leitor->stats->motivo_limite)) {
+        leitor->parou = 1;
+        leitor->stats->parou_por_limite = 1;
+        return;
+    }
+    /* (a) palavras novas no lexico (Alfabeto Breg), episodio,
+     * fato "X e Y" e o resto do aprendizado de texto existente. */
+    brain_learn_text(brain, frase, 1);
+    /* (b) fatos "X sao Y" e "X de Y" (o "X e Y" ja entrou acima). */
+    for (i = 0; i < n_fatos; i++) {
+        if (strcmp(fatos[i].relation, "são") == 0) {
+            semmem_add_fact(brain->semmem, fatos[i].subject, "são",
+                            fatos[i].object, 0.9f);
+            semnet_add_relation(brain->semnet, fatos[i].subject,
+                                fatos[i].object, REL_IS_A, 0.9f);
+        } else if (strcmp(fatos[i].relation, "de") == 0) {
+            semmem_add_fact(brain->semmem, fatos[i].subject, "de",
+                            fatos[i].object, 0.9f);
+            semnet_add_relation(brain->semnet, fatos[i].subject,
+                                fatos[i].object, REL_PART_OF, 0.9f);
+        }
+        /* (c) curiosidade: o fato pode responder uma lacuna aberta. */
+        {
+            int resolvidas = gaps_check_fact(brain->gaps,
+                                             fatos[i].subject,
+                                             fatos[i].relation,
+                                             fatos[i].object,
+                                             brain->intentions);
+            if (resolvidas > 0) {
+                leitor->stats->lacunas_resolvidas +=
+                    (unsigned int)resolvidas;
+            }
+        }
+    }
+    /* (d) associacoes entre os conceitos da frase. */
+    {
+        char tokens[32][64];
+        int ntok = tokenizar(frase, tokens, 32);
+
+        associar_conceitos(brain, tokens, ntok);
+    }
+    leitor->stats->frases_validas++;
+    /* Leitura em lotes: a cada lote o cerebro faz um tick
+     * (consolidacao/esquecimento), sem travar o chat. */
+    if (leitor->stats->frases_validas % AUTO_LOTE_FRASES == 0) {
+        brain_tick(brain);
+    }
+}
+
+/* Descarrega a frase acumulada (se houver) e recomeca. */
+static void descarregar_frase(LeitorFrases *leitor)
+{
+    if (leitor->n == 0) {
+        return;
+    }
+    leitor->frase[leitor->n] = '\0';
+    aparar_frase(leitor->frase);
+    if (leitor->frase[0] != '\0') {
+        leitor->stats->frases_lidas++;
+        if (frase_valida(leitor->frase)) {
+            aprender_frase(leitor, leitor->frase);
+        }
+    }
+    leitor->n = 0;
+}
+
+/* Alimenta o leitor com um bloco de texto (qualquer tamanho). */
+static void alimentar_leitor(LeitorFrases *leitor, const char *texto,
+                             size_t tamanho)
+{
+    size_t i = 0;
+
+    for (i = 0; i < tamanho; i++) {
+        char c = texto[i];
+
+        if (c == '.' || c == '!' || c == '?' || c == '\n') {
+            descarregar_frase(leitor);
+        } else if (leitor->n + 1 < sizeof leitor->frase) {
+            leitor->frase[leitor->n++] = c;
+        }
+        /* Se a frase estourou o buffer, descarta o resto ate o
+         * terminador (frase truncada, sem travar a leitura). */
+        if (leitor->parou) {
+            return;
+        }
+    }
+}
+
+/* ---------- API publica ---------- */
+
+void auto_stats_init(AutoLearnStats *stats)
+{
+    if (stats == NULL) {
+        return;
+    }
+    memset(stats, 0, sizeof *stats);
+}
+
+int auto_learn_text(Brain *brain, const char *texto, AutoLearnStats *stats)
+{
+    AutoLearnStats local;
+    FotoContagens antes;
+    LeitorFrases leitor;
+
+    if (brain == NULL || texto == NULL) {
+        return 0;
+    }
+    if (stats == NULL) {
+        auto_stats_init(&local);
+        stats = &local;
+    }
+    tirar_foto(brain, &antes);
+    memset(&leitor, 0, sizeof leitor);
+    leitor.brain = brain;
+    leitor.stats = stats;
+    leitor.somente_lacunas = 0;
+    alimentar_leitor(&leitor, texto, strlen(texto));
+    descarregar_frase(&leitor);
+    somar_delta(stats, brain, &antes);
+    return 1;
+}
+
+int auto_learn_file(Brain *brain, const char *caminho,
+                    AutoLearnStats *stats)
+{
+    AutoLearnStats local;
+    FotoContagens antes;
+    LeitorFrases leitor;
+    FILE *f = NULL;
+    char bloco[BLOCO_LEITURA];
+    size_t lidos = 0;
+
+    if (brain == NULL || caminho == NULL) {
+        return 0;
+    }
+    f = fopen(caminho, "r");
+    if (f == NULL) {
+        return 0;
+    }
+    if (stats == NULL) {
+        auto_stats_init(&local);
+        stats = &local;
+    }
+    tirar_foto(brain, &antes);
+    memset(&leitor, 0, sizeof leitor);
+    leitor.brain = brain;
+    leitor.stats = stats;
+    leitor.somente_lacunas = 0;
+    while ((lidos = fread(bloco, 1, sizeof bloco, f)) > 0) {
+        alimentar_leitor(&leitor, bloco, lidos);
+        if (leitor.parou) {
+            break;
+        }
+    }
+    descarregar_frase(&leitor);
+    fclose(f);
+    somar_delta(stats, brain, &antes);
+    return 1;
+}
+
+int auto_register_gap(Brain *brain, const char *pergunta)
+{
+    if (brain == NULL) {
+        return 0;
+    }
+    return gaps_register(brain->gaps, pergunta, brain->intentions);
+}
+
+int auto_check_gaps_for_text(Brain *brain, const char *texto)
+{
+    AutoLearnStats stats;
+    LeitorFrases leitor;
+
+    if (brain == NULL || texto == NULL) {
+        return 0;
+    }
+    auto_stats_init(&stats);
+    memset(&leitor, 0, sizeof leitor);
+    leitor.brain = brain;
+    leitor.stats = &stats;
+    leitor.somente_lacunas = 1;
+    alimentar_leitor(&leitor, texto, strlen(texto));
+    descarregar_frase(&leitor);
+    return (int)stats.lacunas_resolvidas;
+}
+
+int auto_eh_pergunta(const char *texto)
+{
+    return gaps_looks_like_question(texto);
+}
+
+unsigned int auto_gaps_abertas(const Brain *brain)
+{
+    if (brain == NULL) {
+        return 0;
+    }
+    return gaps_count_open(brain->gaps);
+}
+
+void auto_listar_lacunas(const Brain *brain)
+{
+    unsigned int i = 0;
+    unsigned int abertas = 0;
+
+    if (brain == NULL) {
+        return;
+    }
+    for (i = 0; i < gaps_count(brain->gaps); i++) {
+        const KnowledgeGap *lacuna = gaps_get(brain->gaps, i);
+
+        if (lacuna == NULL || lacuna->resolved) {
+            continue;
+        }
+        abertas++;
+        printf("  [%u] \"%s\" (perguntada %u vez%s)\n", abertas,
+               lacuna->question, lacuna->times_asked,
+               lacuna->times_asked == 1 ? "" : "es");
+    }
+    if (abertas == 0) {
+        printf("  Nenhuma lacuna aberta. O cérebro sabe responder "
+               "tudo o que foi perguntado.\n");
+    } else {
+        printf("  %u lacuna%s aberta%s. Leia um texto com a resposta "
+               "(/ler) para resolver.\n",
+               abertas, abertas == 1 ? "" : "s",
+               abertas == 1 ? "" : "s");
+    }
+    fflush(stdout);
+}
+
+/* ---------- Modo --auto: pasta de .txt ---------- */
+
+/* 1 se o nome termina em ".txt" (sem diferenciar maiusculas). */
+static int eh_txt(const char *nome)
+{
+    size_t tam = strlen(nome);
+
+    if (tam < 4) {
+        return 0;
+    }
+    return tolower((unsigned char)nome[tam - 4]) == '.' &&
+           tolower((unsigned char)nome[tam - 3]) == 't' &&
+           tolower((unsigned char)nome[tam - 2]) == 'x' &&
+           tolower((unsigned char)nome[tam - 1]) == 't';
+}
+
+static int comparar_nomes(const void *a, const void *b)
+{
+    const char * const *na = (const char * const *)a;
+    const char * const *nb = (const char * const *)b;
+
+    return strcmp(*na, *nb);
+}
+
+/* Duplica uma string (strdup nao e C11 estrito; aqui e manual para
+ * compilar sem warnings com -std=c11 tambem no Termux). */
+static char *duplicar_texto(const char *s)
+{
+    size_t tam = strlen(s) + 1;
+    char *copia = malloc(tam);
+
+    if (copia == NULL) {
+        return NULL;
+    }
+    memcpy(copia, s, tam);
+    return copia;
+}
+
+int auto_learn_folder(Brain *brain, const char *pasta,
+                      const char *dir_checkpoint, AutoLearnStats *stats)
+{
+    AutoLearnStats local;
+    AutoLearnStats por_arquivo;
+    DIR *dir = NULL;
+    struct dirent *entrada = NULL;
+    char *nomes[AUTO_MAX_ARQUIVOS];
+    unsigned int n_arquivos = 0;
+    unsigned int i = 0;
+    char dir_ck[1024];
+
+    if (brain == NULL || pasta == NULL) {
+        return 0;
+    }
+    if (stats == NULL) {
+        auto_stats_init(&local);
+        stats = &local;
+    }
+    dir = opendir(pasta);
+    if (dir == NULL) {
+        printf("[auto] Não consegui abrir a pasta \"%s\".\n", pasta);
+        fflush(stdout);
+        return 0;
+    }
+    while ((entrada = readdir(dir)) != NULL &&
+           n_arquivos < AUTO_MAX_ARQUIVOS) {
+        char caminho[1024];
+        struct stat st;
+
+        if (!eh_txt(entrada->d_name)) {
+            continue;
+        }
+        if (snprintf(caminho, sizeof caminho, "%s/%s", pasta,
+                     entrada->d_name) >= (int)sizeof caminho) {
+            continue;
+        }
+        if (stat(caminho, &st) != 0 || !S_ISREG(st.st_mode)) {
+            continue;
+        }
+        nomes[n_arquivos] = duplicar_texto(entrada->d_name);
+        if (nomes[n_arquivos] == NULL) {
+            break;
+        }
+        n_arquivos++;
+    }
+    closedir(dir);
+    if (n_arquivos == 0) {
+        printf("[auto] Nenhum arquivo .txt encontrado em \"%s\".\n",
+               pasta);
+        fflush(stdout);
+        return 1;
+    }
+    qsort(nomes, n_arquivos, sizeof nomes[0], comparar_nomes);
+    printf("[auto] %u arquivo%s .txt em \"%s\". Aprendendo...\n",
+           n_arquivos, n_arquivos == 1 ? "" : "s", pasta);
+    fflush(stdout);
+    for (i = 0; i < n_arquivos; i++) {
+        char caminho[1024];
+
+        auto_stats_init(&por_arquivo);
+        if (snprintf(caminho, sizeof caminho, "%s/%s", pasta,
+                     nomes[i]) >= (int)sizeof caminho) {
+            printf("[auto] (%u/%u) %s: caminho longo demais, pulado.\n",
+                   i + 1, n_arquivos, nomes[i]);
+            fflush(stdout);
+            free(nomes[i]);
+            continue;
+        }
+        if (!auto_learn_file(brain, caminho, &por_arquivo)) {
+            printf("[auto] (%u/%u) %s: não consegui ler.\n", i + 1,
+                   n_arquivos, nomes[i]);
+            fflush(stdout);
+            free(nomes[i]);
+            continue;
+        }
+        stats->arquivos_lidos++;
+        stats->frases_lidas += por_arquivo.frases_lidas;
+        stats->frases_validas += por_arquivo.frases_validas;
+        stats->palavras_novas += por_arquivo.palavras_novas;
+        stats->fatos_novos += por_arquivo.fatos_novos;
+        stats->episodios_novos += por_arquivo.episodios_novos;
+        stats->associacoes_novas += por_arquivo.associacoes_novas;
+        stats->lacunas_resolvidas += por_arquivo.lacunas_resolvidas;
+        if (por_arquivo.parou_por_limite) {
+            stats->parou_por_limite = 1;
+            snprintf(stats->motivo_limite, sizeof stats->motivo_limite,
+                     "%s", por_arquivo.motivo_limite);
+        }
+        printf("[auto] (%u/%u) %s: %u frases, %u palavras novas, "
+               "%u fatos novos, %u lacunas resolvidas.\n",
+               i + 1, n_arquivos, nomes[i], por_arquivo.frases_validas,
+               por_arquivo.palavras_novas, por_arquivo.fatos_novos,
+               por_arquivo.lacunas_resolvidas);
+        fflush(stdout);
+        free(nomes[i]);
+        if (stats->parou_por_limite) {
+            printf("[auto] Parei por limite de segurança: %s\n",
+                   stats->motivo_limite);
+            fflush(stdout);
+            break;
+        }
+    }
+    if (dir_checkpoint != NULL && dir_checkpoint[0] != '\0') {
+        snprintf(dir_ck, sizeof dir_ck, "%s", dir_checkpoint);
+    } else {
+        snprintf(dir_ck, sizeof dir_ck, "%s/checkpoint", pasta);
+    }
+    printf("[auto] Total: %u arquivos, %u frases, %u palavras novas, "
+           "%u fatos novos, %u episódios, %u associações, "
+           "%u lacunas resolvidas.\n",
+           stats->arquivos_lidos, stats->frases_validas,
+           stats->palavras_novas, stats->fatos_novos,
+           stats->episodios_novos, stats->associacoes_novas,
+           stats->lacunas_resolvidas);
+    printf("[auto] Salvando checkpoint em \"%s\"...\n", dir_ck);
+    fflush(stdout);
+    if (!brain_save(brain, dir_ck)) {
+        printf("[auto] Falha ao salvar o checkpoint em \"%s\".\n",
+               dir_ck);
+        fflush(stdout);
+        return 0;
+    }
+    printf("[auto] Checkpoint salvo em \"%s\".\n", dir_ck);
+    fflush(stdout);
+    return 1;
+}
