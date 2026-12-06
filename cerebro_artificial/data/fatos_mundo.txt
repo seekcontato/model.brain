@@ -87,3 +87,13 @@ O vidro é um material.
 A madeira é um material.
 O plástico é um material.
 O papel é um material.
+A capital da França é Paris.
+A capital do Japão é Tóquio.
+A capital da Alemanha é Berlim.
+A capital de Portugal é Lisboa.
+A capital da Espanha é Madri.
+A capital da Itália é Roma.
+A capital dos Estados Unidos é Washington.
+A capital da Argentina é Buenos Aires.
+A capital da China é Pequim.
+A capital da Rússia é Moscou.

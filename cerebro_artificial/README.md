@@ -24,16 +24,20 @@ referência v1.0 em [`../PLANO.md`](../PLANO.md).
 > corpus com medida de progresso por época, consolidação de padrões
 > repetidos para a memória semântica e treino em etapas com pausa e
 > retomada — sempre no mesmo cérebro que responde no chat.
-> As **respostas** usam a melhor lembrança (ranqueada por relevância:
-> palavras em comum + confiança + recência), numa frase só, sem listar
-> várias memórias; abaixo do limiar mínimo de relevância o cérebro
-> tenta **gerar** uma resposta com as palavras que já aprendeu
-> (preditor autorregressivo, guloso, até 20 palavras, com trava de
-> assunto desconhecido) e só diz "não sei" se a geração também não
-> conseguir compor nada. A geração compõe sequências aprendidas e
-> pode errar o sentido — é um gerador, não um oráculo. Ele sabe
-> quem é (Cérebro Neural, criado pelo Sergio) e responde saudações
-> ("oi", "olá", "bom dia") com uma saudação de volta.
+> As **respostas** (1.2.0) são **autorregressivas de verdade**: o
+> cérebro **gera** a resposta palavra por palavra com o preditor
+> (bigrama no primeiro passo, trigrama depois — sem trigrama a
+> frase para, em vez de emendar duas frases diferentes), a partir
+> das palavras da pergunta; a melhor lembrança **guia** a geração
+> (as palavras dela viram sementes extras e o candidato mais
+> próximo dela vence), e só se a geração não conseguir compor nada
+> a lembrança vira a resposta (limiar 2,0). Abaixo disso, "não
+> sei" + lacuna. "funcionar", "funciona" e "funciono" casam pelo
+> radical, e "vc" vira "você" na entrada. A geração compõe
+> sequências aprendidas e pode errar o sentido — é um gerador, não
+> um oráculo. Ele sabe quem é (Cérebro Neural, criado pelo Sergio)
+> e responde saudações ("oi", "olá", "bom dia") com uma saudação
+> de volta.
 >
 > Simulação simplificada: os "neurônios" são unidades de estado contínuo
 > (não há disparos elétricos simulados — spiking neurons ficam para uma
@@ -281,7 +285,7 @@ o estado salvo e avisa o motivo — depois é só retomar.
 make test
 ```
 
-Roda 8 binários de teste (790 testes no total):
+Roda 10 binários de teste (957 testes no total):
 
 | Teste | Cobre |
 | --- | --- |
@@ -292,8 +296,9 @@ Roda 8 binários de teste (790 testes no total):
 | `test_brain` (83) | Integração: aprender, responder, não saber, tick, checkpoint, diálogo |
 | `test_autonomous` (110) | Aprendizado autônomo: ler texto/arquivo/pasta, fatos "é/são/de", lixo ignorado, lacuna registrada e resolvida, limites |
 | `test_training` (45) | Treino: épocas reforçam repetidos, consolidação, progresso não piora, etapas (parar e retomar = direto), limites, antes/depois |
-| `test_respostas` (68) | Respostas melhores: melhor lembrança vence, limiar de relevância ("não sei"), identidade, saudações, checkpoint antigo, desempenho |
-| `test_geracao` (49) | Resposta generativa: gerar com palavras aprendidas, trava de assunto desconhecido, término (máx. 20 palavras, sem loop/repetição), "como vc pode", geração após carregar checkpoint v1 |
+| `test_respostas` (69) | Respostas melhores: melhor lembrança vence, limiar de relevância ("não sei"), identidade, saudações, checkpoint antigo, desempenho |
+| `test_geracao` (71) | Resposta generativa: gerar com palavras aprendidas, trava de assunto desconhecido, término (máx. 20 palavras, sem loop/repetição), corte do fim (nunca termina em palavra de função), múltiplas sementes (vence o candidato mais próximo do guia; sem guia, a frase válida mais longa), "como vc pode", geração após carregar checkpoint v1 |
+| `test_autoregressivo` (95) | Resposta autorregressiva (1.2.0): fato com objeto completo, reparo de fato malformado no load, trigrama com backoff e sem emenda de frases, raiz da palavra e abreviações, autorregressivo primeiro com a memória como guia |
 
 > **Compatibilidade de checkpoints:** o formato do checkpoint não
 > mudou (mesma versão do `networks.bin`, mesmos arquivos). Um

@@ -12,10 +12,24 @@ typedef struct {
     unsigned long count;
 } WordBigram;
 
+/* Trigrama: as DUAS palavras anteriores preveem a proxima. Quando
+ * o trigrama nunca foi visto, a previsao cai para o bigrama
+ * (backoff). Sem ele, "dorme" nao distingue "o gato dorme no
+ * sofá" de "o cachorro dorme na cama". */
+typedef struct {
+    unsigned long prev2_id;
+    unsigned long prev_id;
+    unsigned long next_id;
+    unsigned long count;
+} WordTrigram;
+
 typedef struct {
     WordBigram *pairs;
     unsigned int count;
     unsigned int capacity;
+    WordTrigram *triples;
+    unsigned int triple_count;
+    unsigned int triple_capacity;
     Lexicon *lex;
 } AutoReg;
 
@@ -33,6 +47,20 @@ void autoreg_train_text(AutoReg *ar, const char *text);
  * Preenche out_words com ate top_n. Devolve quantos preencheu. */
 int autoreg_predict_next(AutoReg *ar, const char *prev_word,
                          char out_words[][64], float *out_probs, int top_n);
+/* Preve com as DUAS palavras anteriores (trigrama). Quando o
+ * trigrama nunca foi visto (ou prev2_word e NULL/vazia), cai para
+ * o bigrama (backoff). Mesma saida do autoreg_predict_next. */
+int autoreg_predict_next2(AutoReg *ar, const char *prev2_word,
+                          const char *prev_word, char out_words[][64],
+                          float *out_probs, int top_n);
+/* Preve SOMENTE com o trigrama (sem backoff): devolve 0 quando o
+ * par (prev2, prev) nunca foi visto junto. A geracao usa ele a
+ * partir do segundo passo: sem trigrama, a frase para em vez de
+ * emendar duas frases diferentes pelo bigrama ("Comer arroz e
+ * feijão é um animal."). */
+int autoreg_predict_trigram(AutoReg *ar, const char *prev2_word,
+                            const char *prev_word, char out_words[][64],
+                            float *out_probs, int top_n);
 /* Gera uma sequencia de ate n_words palavras a partir de seed_word. */
 void autoreg_generate(AutoReg *ar, const char *seed_word, int n_words,
                       char *out, int out_size);
@@ -41,6 +69,9 @@ void autoreg_generate(AutoReg *ar, const char *seed_word, int n_words,
  * reconstruidos do zero a partir dos episodios e fatos salvos. */
 void autoreg_limpar(AutoReg *ar);
 unsigned int autoreg_pair_count(const AutoReg *ar);
+/* Quantos trigramas foram aprendidos (0 num cerebro so com
+ * bigramas, ex.: carregado antes da 1.2.0 e ainda sem reconstrucao). */
+unsigned int autoreg_triple_count(const AutoReg *ar);
 /* Garante que o par prev->next exista com ao menos min_count
  * ocorrencias: se o par nao existe, cria com min_count; se existe
  * com menos, eleva ate min_count; nunca diminui uma contagem maior.

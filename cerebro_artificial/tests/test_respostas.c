@@ -1,7 +1,11 @@
 /* test_respostas.c - Testes das respostas melhoradas: melhor lembranca
- * (uma frase so, sem despejar tudo), limiar de relevancia, identidade,
- * saudacoes, compatibilidade com checkpoint v1 (formato antigo) e
- * desempenho da busca com ~1000 episodios.
+ * como GUIA da geracao (uma frase so, sem despejar tudo), limiar de
+ * relevancia, identidade, saudacoes, compatibilidade com checkpoint
+ * v1 (formato antigo) e desempenho da busca com ~1000 episodios.
+ * Na 1.2.0 o cerebro responde como modelo autorregressivo: a
+ * resposta e GERADA ("Capital da frança é paris.", com maiuscula
+ * inicial), nao a lembranca em minusculas — por isso as checagens
+ * de conteudo sao insensiveis a maiusculas (contem_ci).
  * Usa assert e imprime quantos testes passaram.
  * Em pt-BR. */
 #include <assert.h>
@@ -36,6 +40,44 @@ static unsigned int testes_total = 0;
         printf("FALHOU: %s (linha %d)\n", #cond, __LINE__); \
     } \
 } while (0)
+
+/* 1 se texto contem agulha (minuscula), ignorando maiusculas e
+ * minusculas. A resposta gerada comeca com maiuscula ("Capital da
+ * frança é paris."), a lembranca era toda minuscula. */
+static int contem_ci(const char *texto, const char *agulha)
+{
+    char baixa[1024];
+    size_t i = 0;
+    size_t n = 0;
+
+    if (texto == NULL || agulha == NULL) {
+        return 0;
+    }
+    while (texto[i] != '\0' && n + 1 < sizeof baixa) {
+        unsigned char c = (unsigned char)texto[i];
+
+        if (c >= 'A' && c <= 'Z') {
+            baixa[n++] = (char)(c + ('a' - 'A'));
+            i++;
+        } else if (c == 0xC3 && texto[i + 1] != '\0') {
+            unsigned char d = (unsigned char)texto[i + 1];
+
+            baixa[n++] = (char)c;
+            i++;
+            if (d >= 0x80 && d <= 0x9E && d != 0x97) {
+                baixa[n++] = (char)(d + 0x20);
+            } else {
+                baixa[n++] = (char)d;
+            }
+            i++;
+        } else {
+            baixa[n++] = (char)c;
+            i++;
+        }
+    }
+    baixa[n] = '\0';
+    return strstr(baixa, agulha) != NULL;
+}
 
 /* Monta um caminho de teste: $TMPDIR/<nome> quando existir, senao
  * ./<nome> no diretorio atual (mesmo padrao do test_brain: no Termux
@@ -101,24 +143,28 @@ static void teste_melhor_lembranca(void)
     }
     ensinar_demo(b);
     /* Fato com resposta direta: uma frase, sem despejar as outras
-     * lembrancas e sem o fato "de" (parte-de nao responde "o que e?"). */
+     * lembrancas e sem o fato "de" (parte-de nao responde "o que e?").
+     * Na 1.2.0 a resposta e GERADA ("Capital da frança é paris."),
+     * guiada pela lembranca — o conteudo continua o mesmo. */
     soube = brain_respond(b, "qual é a capital da frança?", resposta,
                           sizeof resposta);
     TESTE(soube == 1);
-    TESTE(strstr(resposta, "capital da frança é paris") != NULL);
+    TESTE(contem_ci(resposta, "capital da frança é paris") != 0);
     TESTE(strstr(resposta, "Lembrança") == NULL);
     TESTE(strstr(resposta, "Sobre") == NULL);
     TESTE(strstr(resposta, "capital de frança") == NULL);
-    /* Resposta de dialogo: a fala do Assistente, nao a pergunta. */
+    /* Resposta de dialogo: a fala do Assistente, nao a pergunta.
+     * Gerada ("Tudo bem obrigado."), sem a virgula da frase original. */
     soube = brain_respond(b, "oi tudo bem", resposta, sizeof resposta);
     TESTE(soube == 1);
-    TESTE(strstr(resposta, "tudo bem, obrigado") != NULL);
+    TESTE(contem_ci(resposta, "tudo bem") != 0);
+    TESTE(contem_ci(resposta, "obrigado") != 0);
     TESTE(strstr(resposta, "Lembrança") == NULL);
     /* Curiosidade sobre rede neural: a resposta da IA, numa frase. */
     soube = brain_respond(b, "me conta uma curiosidade sobre uma rede neural",
                           resposta, sizeof resposta);
     TESTE(soube == 1);
-    TESTE(strstr(resposta, "rede neural influencia") != NULL);
+    TESTE(contem_ci(resposta, "rede neural influencia") != 0);
     TESTE(strstr(resposta, "Lembrança") == NULL);
     brain_destroy(b);
 }
@@ -310,7 +356,7 @@ static void teste_checkpoint_v1(void)
     soube = brain_respond(b2, "qual é a capital da frança?", resposta,
                           sizeof resposta);
     TESTE(soube == 1);
-    TESTE(strstr(resposta, "capital da frança é paris") != NULL);
+    TESTE(contem_ci(resposta, "capital da frança é paris") != 0);
     brain_destroy(b2);
     remover_diretorio_teste(dir);
 }
@@ -358,7 +404,7 @@ static void teste_desempenho(void)
     /* E continua respondendo certo com a memoria cheia. */
     TESTE(brain_respond(b, "qual é a capital da frança?", resposta,
                         sizeof resposta) == 1);
-    TESTE(strstr(resposta, "capital da frança é paris") != NULL);
+    TESTE(contem_ci(resposta, "capital da frança é paris") != 0);
     brain_destroy(b);
 }
 

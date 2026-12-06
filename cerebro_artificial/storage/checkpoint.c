@@ -180,6 +180,10 @@ static int dividir_campos(char *linha, char *campos[], int max_campos)
     return n;
 }
 
+/* Repara fatos com o objeto truncado (definida abaixo, depois de
+ * carregar_conhecimento, que a chama). */
+static void reparar_fatos_malformados(Brain *brain);
+
 /* Carrega fatos, episodios, conceitos e relacoes (arquivos opcionais). */
 static void carregar_conhecimento(Brain *brain, const char *dir)
 {
@@ -236,6 +240,71 @@ static void carregar_conhecimento(Brain *brain, const char *dir)
             }
         }
         fclose(f);
+    }
+    /* Fatos malformados de versoes antigas: o extrair_fato antigo
+     * guardava so a ULTIMA palavra como objeto ("Funcionar é
+     * processar palavras para gerar respostas." virava
+     * (funcionar, é, respostas)). O objeto certo e reconstruido do
+     * episodio "Aprendeu: ..." correspondente. So corrige em
+     * memoria o que foi carregado — nao muda o formato: o proximo
+     * /salvar grava o fato reparado. Fatos legitimos de uma palavra
+     * ("capital é paris") nao mudam: o objeto re-extraido e igual. */
+    reparar_fatos_malformados(brain);
+}
+
+/* Repara fatos com o objeto truncado na ultima palavra, usando o
+ * episodio "Aprendeu: ..." que deu origem ao fato. */
+static void reparar_fatos_malformados(Brain *brain)
+{
+    unsigned int i = 0;
+    unsigned int j = 0;
+
+    if (brain == NULL || brain->semmem == NULL ||
+        brain->episodic == NULL) {
+        return;
+    }
+    for (i = 0; i < brain->semmem->count; i++) {
+        Fact *fato = &brain->semmem->facts[i];
+        char sujeito[64];
+        char objeto[64];
+
+        if (strcmp(fato->relation, "é") != 0) {
+            continue;
+        }
+        if (strchr(fato->object, ' ') != NULL) {
+            continue; /* objeto ja e uma frase */
+        }
+        for (j = 0; j < brain->episodic->count; j++) {
+            const char *texto = brain->episodic->episodes[j].text;
+            size_t no = 0;
+            size_t fo = 0;
+
+            if (strncmp(texto, "Aprendeu: ", 10) != 0) {
+                continue;
+            }
+            if (!brain_extrair_fato(texto + 10, sujeito,
+                                    sizeof sujeito, objeto,
+                                    sizeof objeto)) {
+                continue;
+            }
+            if (strcmp(sujeito, fato->subject) != 0) {
+                continue;
+            }
+            if (strchr(objeto, ' ') == NULL) {
+                continue; /* objeto de uma palavra: nada a reparar */
+            }
+            /* O objeto malformado e a ultima palavra do objeto
+             * certo ("respostas" no fim de "processar palavras
+             * para gerar respostas"). */
+            no = strlen(objeto);
+            fo = strlen(fato->object);
+            if (no > fo && strcmp(objeto + no - fo, fato->object) == 0 &&
+                objeto[no - fo - 1] == ' ') {
+                snprintf(fato->object, sizeof fato->object, "%s",
+                         objeto);
+                break;
+            }
+        }
     }
 }
 

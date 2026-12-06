@@ -75,7 +75,12 @@ void brain_tick(Brain *brain);
 /* Aprende um texto: treina caracteres, lexico, semantica, autorregressao
  * e registra a experiencia. is_fact=1 indica fato confirmado. */
 void brain_learn_text(Brain *brain, const char *text, int is_fact);
-/* Responde a uma entrada (ciclo completo de dialogo). Devolve 1 se
+/* Extrai um fato "X é Y" de uma frase simples (objeto = frase
+ * completa depois do conector). Devolve 1 se achou. Usado pelo
+ * reparo de checkpoints antigos (fatos salvos com o objeto
+ * truncado na ultima palavra). */
+int brain_extrair_fato(const char *texto, char *sujeito,
+                       size_t sujeito_tam, char *objeto, size_t objeto_tam);/* Responde a uma entrada (ciclo completo de dialogo). Devolve 1 se
  * respondeu, 0 se nao soube. */
 int brain_respond(Brain *brain, const char *input, char *out, size_t out_size);
 /* Salva/carrega o cerebro inteiro (checkpoints). Devolve 1 se ok. */

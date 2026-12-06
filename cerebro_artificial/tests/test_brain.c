@@ -106,7 +106,10 @@ static void teste_aprender_responder(void)
                           sizeof resposta);
     TESTE(soube == 1);
     TESTE(strstr(resposta, "animal") != NULL);
-    TESTE(strstr(resposta, "cachorro") != NULL);
+    /* A resposta agora e GERADA ("Cachorro é animal.", com
+     * maiuscula inicial), nao a lembranca em minusculas. */
+    TESTE(strstr(resposta, "Cachorro") != NULL ||
+          strstr(resposta, "cachorro") != NULL);
     brain_destroy(b);
 }
 

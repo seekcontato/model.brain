@@ -1,16 +1,135 @@
 # MELHORIAS — Cérebro Neural Artificial
 
 Registro do que foi implementado por etapa do plano de referência v1.0
-([`../PLANO.md`](../PLANO.md)), com os números de testes. Versão 1.1.0.
+([`../PLANO.md`](../PLANO.md)), com os números de testes. Versão 1.2.0.
 
 ## Resumo
 
 - Linguagem: **C11**, só biblioteca padrão + Pthreads.
 - Compilação: `make` com `-std=c11 -Wall -Wextra -O2` — **0 erros, 0 warnings**.
-- Testes: **839/839 passaram** (`make test`): 567 das etapas 1–10 + 110 do aprendizado autônomo + 45 do modo de treino + 68 das respostas melhores + 49 da resposta generativa.
+- Testes: **957/957 passaram** (`make test`): 567 das etapas 1–10 + 110 do aprendizado autônomo + 45 do modo de treino + 69 das respostas melhores + 71 da resposta generativa + 95 da resposta autorregressiva (1.2.0).
 - Nada publicado no GitHub (publicação separada, depois).
 
+## Resposta autorregressiva de verdade (1.2.0, novo)
+
+O cérebro agora responde como **modelo autorregressivo de verdade**:
+gera a resposta palavra por palavra com o preditor, em vez de buscar
+uma resposta pronta na memória. A ordem da resposta virou:
+
+1. **Saudação e identidade** (como antes, direto).
+2. **GERAÇÃO:** o preditor compõe a resposta a partir das palavras
+   da pergunta; a melhor lembrança **guia** a geração (as palavras
+   dela viram sementes extras e o candidato mais próximo dela
+   vence) em vez de entregar a resposta pronta.
+3. **Melhor lembrança** (limiar 2,0) só se a geração não conseguir
+   compor nada.
+4. **"Não sei" + lacuna** (como antes) se nada funcionar.
+
+- **Fato com objeto completo (bug real, corrigido):** `extrair_fato`
+  (`core/brain.c`, usado pelo `/ler`) guardava só a **última
+  palavra** como objeto do fato — "Funcionar é processar palavras
+  para gerar respostas." virava (funcionar, é, respostas) e o
+  cérebro respondia "funcionar é respostas.". Agora guarda a frase
+  completa ("processar palavras para gerar respostas"). E os fatos
+  **já aprendidos** com o bug são **reparados automaticamente no
+  carregamento do checkpoint**: para cada fato "é" de objeto de uma
+  palavra só, o carregador procura o episódio "Aprendeu: ..."
+  correspondente, extrai o objeto completo dele e corrige o fato
+  em memória (sem mudar o formato do checkpoint — `networks.bin`
+  continua v1, mesmos arquivos). Fatos legítimos de uma palavra
+  ("capital é paris") não mudam. Checkpoints antigos
+  (`cerebro_treinado`, `cerebro_treinadooi`) continuam carregando e
+  se autocorrigem ao abrir.
+- **Trigrama com backoff:** o preditor olha as **duas** palavras
+  anteriores quando há dados; sem trigrama, cai para o bigrama
+  (`autoreg_predict_next2`). Os trigramas são reconstruídos dos
+  episódios no chat como já era feito com os bigramas — o formato
+  do checkpoint não mudou. Com o trigrama, "dorme" não confunde
+  "o gato dorme no sofá" com "o cachorro dorme na cama".
+- **Sem emenda de frases (achado do teste manual):** a partir do
+  segundo passo a geração usa **só o trigrama** — sem ele, a frase
+  para em vez de emendar duas frases diferentes pelo bigrama. Sem
+  essa regra, "o que o gato come?" gerava "Comer arroz e feijão é
+  um animal." (o bigrama "feijão → é", de "O feijão é um
+  alimento.", emendava "Comer arroz e feijão." com "é um
+  animal."). Agora gera "Comer arroz e feijão." — o trigrama só
+  existe quando as duas palavras foram vistas juntas numa mesma
+  frase aprendida, então ele é o sinal de que a frase continua.
+- **Guia vence por proximidade (achado do teste manual):** com
+  guia, vence o candidato com **mais palavras em comum com a
+  lembrança**; em empate, o mais longo; depois, o de maior
+  confiança média. Sem guia, vale a regra antiga (mais longo,
+  depois confiança). Sem isso, "qual é a capital da frança?"
+  gerava "Capital do brasil é um animal." (6 palavras) em vez de
+  "Capital da frança é paris." (5 palavras, o guia).
+- **Raiz da palavra + abreviações:** `morph_mesmo_radical` casa
+  "funcionar"/"funciona"/"funciono", "gatos"/"gato",
+  "dormem"/"dorme" (radical + caudas do mesmo paradigma) e a
+  entrada expande "vc"→"você", "tb"→"também", "pq"→"porque",
+  "q"→"que", "td"→"tudo", "hj"→"hoje", "blz"→"beleza",
+  "obg"→"obrigado", "vlw"→"valeu", "pf"→"por favor". A resposta
+  mostra a palavra original aprendida. Duas travas contra
+  colisões do radical: palavras de função não casam por radical
+  ("come"/"como" têm o mesmo radical "com" — sem a trava, "o que
+  o gato come?" casava com "Como você funciona?" e gerava a
+  resposta errada) e as caudas têm que ser do mesmo paradigma
+  ("frança"/"francês" partilham "franc", mas "a" e "es" são de
+  paradigmas diferentes — sem a trava, "qual é a capital da
+  frança?" era dado como conhecido por causa de "O francês é uma
+  língua." e gerava a capital errada). Palavras com menos de 4
+  letras não são normalizadas.
+- **Fatos secos protegidos:** "qual é a capital da frança?"
+  continua respondendo "paris" — agora "Capital da frança é
+  paris.", gerada e guiada pela lembrança (o episódio "A capital
+  da França é Paris." tem sobreposição 2 com a pergunta e vira o
+  guia). Se a geração falhasse, o fallback da lembrança
+  responderia. Pergunta impossível continua "não sei" + lacuna.
+- **Desempenho:** 9,46 ms/resposta com 1302 episódios no build
+  normal (limite do teste: 20 ms) — mais lento que os 3,66 ms da
+  1.1.1, porque a geração agora roda para toda pergunta e o
+  ranking por guia compara radicais; ainda ~2x dentro do limite.
+  Sob ASan/UBSan os testes de geração, autorregressivo e cérebro
+  passam limpos; o teste de respostas falha só a asserção de
+  desempenho sob ASan (73 ms — o ASan é ~8x mais lento, não é
+  regressão real).
+- **Dados:** `data/fatos_mundo.txt` ganhou as capitais que
+  faltavam (França/Paris, Japão/Tóquio, Alemanha/Berlim,
+  Portugal/Lisboa, Espanha/Madri, Itália/Roma, EUA/Washington,
+  Argentina/Buenos Aires, China/Pequim, Rússia/Moscou) — 89 para
+  99 fatos. O teste manual da 1.2.0 precisa delas: antes, "qual é
+  a capital da frança?" nem podia ser respondida com "paris"
+  porque nenhum dataset ensinava Paris.
+
+Antes/depois (teste manual, `/ler` de `dataset_como_funciono.txt`,
+`dataset_conversas_dia_a_dia.txt` e `fatos_mundo.txt`):
+
+| Pergunta | Antes (1.1.1) | Depois (1.2.0) |
+| --- | --- | --- |
+| como vc funcionar | "Não sei responder isso ainda, Senhor." (ou "funcionar é respostas." pela memória) | "Funcionar é processar palavras para gerar respostas." (gerada) |
+| como você funciona? | "Você pode me explicar o equilíbrio de ensinar e aprender e." (gerada, cadeia errada) | "Funcionar é processar palavras para gerar respostas." (gerada) |
+| o que o gato come? | "Gato dorme no sofá." (gerada) | "Comer arroz e feijão." (gerada — o que o gato come nunca foi ensinado; é um fragmento coerente, não a resposta certa) |
+| qual é a capital da frança? | "a capital da frança é paris." (memória, minúscula) | "Capital da frança é paris." (gerada, guiada pela lembrança) |
+| qual é a capital do japão? | "Não sei responder isso ainda, Senhor." (japão desconhecido) | "Japão é tóquio." (gerada — agora ensinado em `fatos_mundo.txt`) |
+| quem te criou? | "Fui criado pelo Sergio, Senhor." | "Fui criado pelo Sergio, Senhor." (sem mudar) |
+
+- **Honestidade técnica (limite que resta):** o gerador ainda é
+  um n-grama guloso — só repete sequências que já viu e pode
+  compor uma frase plausível com o sentido errado (ex.: "Comer
+  arroz e feijão." para "o que o gato come?" — o gato nunca teve a
+  dieta ensinada). A memória guia, mas não verifica o sentido: se
+  a cadeia mais forte estiver errada, a resposta sai errada com
+  confiança. O radical simples ainda pode colapsar palavras
+  diferentes que partilham o prefixo ("casa"/"caso" → "cas") — o
+  casamento por radical soma ao exato, nunca o substitui. E a
+  geração prefere o candidato mais próximo do guia: quando o guia
+  é um episódio curto, a resposta tende a reproduzi-lo em vez de
+  compor algo novo.
+
 ## Resposta generativa (novo)
+
+> **Ordem da 1.1.1** (histórico): saudação/identidade → melhor
+> lembrança → geração → "não sei". A **1.2.0 inverteu** a ordem —
+> geração primeiro, memória como guia (ver seção acima).
 
 O cérebro agora **compõe frases com as palavras que já aprendeu**,
 em vez de só lembrar uma frase pronta ou dizer "não sei". A ordem
@@ -24,16 +143,30 @@ da resposta virou:
 4. **"Não sei" + lacuna** (como antes) se a geração também não
    conseguir compor nada.
 
-- **Sementes:** palavras de conteúdo da pergunta, da última para a
-  primeira (o tópico costuma estar no fim), e depois as demais
-  palavras conhecidas. Verbos lexicais valem como semente ("como vc
-  pode" usa "pode") — só artigos, preposições, pronomes, palavras
-  de pergunta e auxiliares não são semente.
+- **Sementes (1.1.1):** um candidato por palavra de conteúdo da
+  pergunta, todos avaliados; vence a frase válida mais longa (após
+  o corte do fim); em empate, a de maior confiança média dos
+  bigramas. A escolha é determinística (ordem fixa das sementes, da
+  última para a primeira, e desempate estrito). Só palavras de
+  conteúdo viram semente — pronomes como "você" não viram mais:
+  a semente "você" puxava a cadeia mais forte dos datasets antigos
+  ("Você pode me explicar o equilíbrio de ensinar e aprender e."),
+  sem relação com a pergunta. Verbos lexicais valem como semente
+  ("como vc pode" usa "pode") — só artigos, preposições, pronomes,
+  palavras de pergunta e auxiliares não são semente.
 - **Paradas:** no máximo 20 palavras, mínimo 3; para quando não há
   continuação conhecida, quando a confiança da previsão cai abaixo
   de 0,10, quando o par (anterior → próxima) se repete (ciclo: "o
   gato o gato...") ou antes da mesma palavra 3 vezes seguidas. A
   frase sai com a primeira letra maiúscula e ponto final.
+- **Corte do fim (1.1.1):** a frase gerada nunca termina numa
+  palavra de função (e, de, o, a, os, as, um, uma, para, com, que,
+  em, se, me, te, no, na, do, da, por, ao, à, ou, mas, como). Ao
+  parar, o corte volta até a última palavra de conteúdo; se
+  restarem menos de 3 palavras, a geração é tratada como falha e o
+  cérebro cai em "não sei" + lacuna. Caso real que motivou: "como
+  você funciona?" gerou "Você pode me explicar o equilíbrio de
+  ensinar e aprender e." — o "e" final pendurado.
 - **Trava de assunto desconhecido:** se a pergunta tem uma palavra
   de conteúdo que o cérebro nunca viu, a geração nem tenta —
   "qual é a capital do japão?" continua "não sei" (e não vira
@@ -59,6 +192,16 @@ da resposta virou:
   oráculo: a resposta gerada não é garantia de resposta correta.
   A memória continua vencendo sempre que há lembrança forte — a
   geração só entra quando não há.
+- **Limite encontrado no teste real (1.1.1, fora do gerador):** no
+  teste manual com `data/dataset_como_funciono.txt`, "como você
+  funciona?" e "como vc funcionar" não chegam na geração: a memória
+  responde antes com o fato "funcionar é respostas." — um fato
+  malformado. A causa está em `core/brain.c` (`extrair_fato`, usado
+  pelo `/ler`): o objeto do fato é só a **última palavra** da frase,
+  então "Funcionar é processar palavras para gerar respostas."
+  vira (funcionar, é, respostas). **Corrigido na 1.2.0** (ver seção
+  acima): objeto completo + reparo automático dos fatos já
+  aprendidos no carregamento do checkpoint.
 
 Antes/depois (binário real, mesmo corpus de 5 frases):
 

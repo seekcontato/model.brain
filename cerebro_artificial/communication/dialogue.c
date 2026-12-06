@@ -5,23 +5,24 @@
  * O cerebro tem a personalidade de um assistente formal, como JARVIS:
  * trata o usuario por "Senhor" nas respostas geradas aqui.
  *
- * Como ele responde (versao com geracao):
+ * Como ele responde (versao autorregressiva, 1.2.0):
  * 1. Saudacao pura ("oi", "ola", "bom dia"...) recebe uma saudacao
  *    de volta, nao "nao sei".
  * 2. Pergunta de identidade ("quem e voce?", "quem te criou?") e
  *    respondida com o conhecimento embutido: ele e o Cerebro Neural,
  *    criado pelo Sergio.
- * 3. Qualquer outra entrada passa por ranqueamento: fatos semanticos
- *    e episodios sao pontuados por sobreposicao de palavras com a
- *    pergunta (+ confianca / importancia / falante) e SO a melhor
- *    lembranca vira resposta, numa frase so. Nada de despejar todas
- *    as lembrancas. Se nenhuma passar do limiar minimo de relevancia,
- *    ele tenta GERAR uma resposta com as palavras que ja aprendeu
- *    (preditor autorregressivo, guloso, ate 20 palavras).
- * 4. Se a geracao tambem nao conseguir compor nada (assunto
- *    desconhecido, sem continuacao), ele admite que nao sabe (em
- *    vez de responder com algo parecido, como memorias de "estude
- *    em blocos curtos" para um pedido de jogo) e registra a lacuna.
+ * 3. Qualquer outra entrada e respondida pelo PREDITOR
+ *    AUTORREGRESSIVO: ele gera a resposta palavra por palavra com
+ *    as palavras da pergunta como contexto (trigrama com backoff
+ *    para bigrama). A melhor lembranca GUIA a geracao — as palavras
+ *    dela viram sementes extras — em vez de entregar a resposta
+ *    pronta. Se a geracao nao conseguir compor nada, a melhor
+ *    lembranca vira a resposta (limiar 2.0, como antes). So entao,
+ *    sem lembranca e sem geracao, ele admite que nao sabe e
+ *    registra a lacuna.
+ * A entrada passa antes por expansao de abreviacoes ("vc" vira
+ * "você") e a comparacao casa palavras pelo radical ("funcionar"
+ * casa com "funciona"), sem mudar as palavras exibidas.
  * A busca e feita em uma unica passada sobre fatos e episodios, nao
  * uma varredura por palavra da pergunta.
  * Em pt-BR. */
@@ -32,6 +33,7 @@
 #include "cognition/self_correction.h"
 #include "cognition/verbal_thought.h"
 #include "language/geracao.h"
+#include "language/morphology.h"
 #include "language/semantic_network.h"
 #include "storage/checkpoint.h"
 #include "learning/autonomous_learning.h"
@@ -224,9 +226,10 @@ static int eh_palavra_conteudo(const char *palavra)
     return strlen(palavra) >= 3 && !eh_stopword(palavra);
 }
 
-/* 1 se as palavras casam: iguais, ou com radical comum de 4+ letras
- * e ambas com 5+ letras (ex.: processando/processador, gosta/gosto,
- * cidade/cidades). */
+/* 1 se as palavras casam: iguais, com o mesmo radical ("funcionar"
+ * casa com "funciona", "gatos" com "gato", "dormem" com "dorme"),
+ * ou com radical comum de 4+ letras e ambas com 5+ letras (ex.:
+ * processando/processador, gosta/gosto, cidade/cidades). */
 static int palavras_casam(const char *a, const char *b)
 {
     size_t la = strlen(a);
@@ -237,6 +240,9 @@ static int palavras_casam(const char *a, const char *b)
         return 0;
     }
     if (strcmp(a, b) == 0) {
+        return 1;
+    }
+    if (morph_mesmo_radical(a, b)) {
         return 1;
     }
     if (la < 5 || lb < 5) {
@@ -549,7 +555,18 @@ static int alguma_palavra_casa(const char palavras[][64], int n_palavras,
     int i;
 
     for (i = 0; i < n_palavras; i++) {
+        char radical[64];
+
         if (texto_tem_prefixo(texto_dobrado, palavras[i])) {
+            return 1;
+        }
+        /* Radical: "funcionar" casa com o episodio que tem
+         * "funciona" mesmo sem as 4 letras iniciais em comum. So
+         * um pre-filtro — a comparacao de verdade (palavras_casam)
+         * decide depois. */
+        morph_radical(palavras[i], radical, sizeof radical);
+        if (strlen(radical) >= 3 &&
+            strstr(texto_dobrado, radical) != NULL) {
             return 1;
         }
     }
@@ -669,6 +686,7 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
                      size_t out_size)
 {
     char dobrada[ENTRADA_DOBRADA_TAMANHO];
+    char entrada[ENTRADA_DOBRADA_TAMANHO];
     char contexto[RESPOSTA_TAMANHO];
     char rascunho[RESPOSTA_TAMANHO];
     char corrigida[RESPOSTA_TAMANHO];
@@ -686,6 +704,12 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
     rascunho[0] = '\0';
     contexto[0] = '\0';
 
+    /* Abreviacoes de internet viram a palavra completa ("vc" vira
+     * "você", "tb" vira "também") antes de qualquer comparacao. O
+     * registro da conversa (episodio) e a lacuna guardam a entrada
+     * original, como o usuario digitou. */
+    morph_expandir_abreviacoes(input, entrada, sizeof entrada);
+
     /* (1) Metabolismo: estado de conversacao e profundidade adaptativa
      * pela complexidade (tamanho da entrada). */
     complexidade = (float)strlen(input) / 100.0f;
@@ -699,36 +723,44 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
 
     /* (2) Saudacao e identidade: conhecimento embutido, antes de
      * procurar na memoria. */
-    dobrar_acentos(dobrada, sizeof dobrada, input);
+    dobrar_acentos(dobrada, sizeof dobrada, entrada);
     if (responder_saudacao(dobrada, rascunho, sizeof rascunho) ||
         responder_identidade(dobrada, rascunho, sizeof rascunho)) {
         sabia = 1;
         confianca = 0.9f;
         snprintf(contexto, sizeof contexto, "%s", rascunho);
     } else {
-        /* (3) Melhor lembranca: fatos e episodios ranqueados. Se
-         * nenhuma passar do limiar, tenta GERAR uma resposta com
-         * as palavras que o cerebro ja aprendeu (preditor
-         * autorregressivo); so cai em "nao sei" se a geracao
-         * tambem nao conseguir compor nada. A resposta gerada tem
-         * confianca menor que a da memoria (0,5 contra 0,8): ela
-         * compoe sequencias aprendidas, nao recupera um fato. */
+        /* (3) AUTORREGRESSIVO PRIMEIRO: a resposta e GERADA palavra
+         * por palavra com o preditor (trigrama com backoff), usando
+         * as palavras da pergunta como contexto. A melhor lembranca
+         * GUIA a geracao (as palavras dela viram sementes extras),
+         * em vez de entregar a resposta pronta. So se a geracao
+         * nao conseguir compor nada a lembranca vira a resposta
+         * (limiar 2.0, como antes); sem ela, "nao sei". A resposta
+         * gerada tem confianca menor que a da memoria (0,5 contra
+         * 0,8): ela compoe sequencias aprendidas, nao recupera um
+         * fato. */
         int gerou = 0;
+        int tem_guia = 0;
+        char guia[RESPOSTA_TAMANHO];
 
-        sabia = buscar_melhor_resposta(brain, input, rascunho,
-                                       sizeof rascunho);
-        if (!sabia) {
-            /* Preditor vazio (ex.: cerebro carregado de um
-             * checkpoint, que nao salva os bigramas): reconstrói
-             * os bigramas dos episodios antes de gerar. So aqui,
-             * nunca na carga — ver checkpoint.h. */
-            if (brain->autoreg != NULL &&
-                autoreg_pair_count(brain->autoreg) == 0) {
-                checkpoint_reconstruir_bigramas(brain);
-            }
-            gerou = geracao_responder(brain->autoreg, input, rascunho,
-                                      sizeof rascunho);
-            sabia = gerou;
+        tem_guia = buscar_melhor_resposta(brain, entrada, guia,
+                                          sizeof guia);
+        /* Preditor vazio (ex.: cerebro carregado de um checkpoint,
+         * que nao salva os bigramas/trigramas): reconstrói os
+         * pares dos episodios antes de gerar. So aqui, nunca na
+         * carga — ver checkpoint.h. */
+        if (brain->autoreg != NULL &&
+            autoreg_pair_count(brain->autoreg) == 0) {
+            checkpoint_reconstruir_bigramas(brain);
+        }
+        gerou = geracao_responder_guiada(brain->autoreg, entrada,
+                                         tem_guia ? guia : NULL,
+                                         rascunho, sizeof rascunho);
+        sabia = gerou;
+        if (!sabia && tem_guia) {
+            snprintf(rascunho, sizeof rascunho, "%s", guia);
+            sabia = 1;
         }
         confianca = sabia ? (gerou ? 0.5f : 0.8f) : 0.2f;
         snprintf(contexto, sizeof contexto, "%s", rascunho);

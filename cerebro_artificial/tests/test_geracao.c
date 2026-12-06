@@ -1,11 +1,16 @@
 /* test_geracao.c - Testes da resposta generativa: o cerebro compoe
  * frases com as palavras que ja aprendeu (preditor autorregressivo),
  * em vez de so lembrar ou dizer "nao sei".
- * Cobre: geracao direta com o preditor, integracao no chat (memoria
- * primeiro, geracao depois, "nao sei" por ultimo), termino da
- * geracao (maximo 20 palavras, sem repeticao 3x seguidas, sem loop),
- * o caso real "como vc pode", e geracao apos carregar um checkpoint
- * v1 (os bigramas sao reconstruidos na carga, sem mudar o formato).
+ * Cobre: geracao direta com o preditor, integracao no chat
+ * (AUTORREGRESSIVO PRIMEIRO na 1.2.0: a resposta e gerada, com a
+ * memoria como guia; a lembranca so responde quando a geracao
+ * falha; "nao sei" por ultimo), termino da geracao (maximo 20
+ * palavras, sem repeticao 3x seguidas, sem loop), corte do fim (a
+ * frase nunca termina numa palavra de funcao), multiplas sementes
+ * (vence a frase valida mais longa; em empate, a de maior
+ * confianca media), o caso real "como vc pode", e geracao apos
+ * carregar um checkpoint v1 (os bigramas sao reconstruidos na
+ * carga, sem mudar o formato).
  * Usa assert e imprime quantos testes passaram.
  * Em pt-BR. */
 #include <assert.h>
@@ -230,6 +235,178 @@ static void teste_termino(void)
     lexicon_destroy(lex);
 }
 
+/* ---------- Corte do fim: nunca terminar em palavra de funcao ---------- */
+
+/* 1 se a ultima palavra do texto e uma palavra de funcao (a mesma
+ * lista do corte em geracao.c). */
+static int termina_com_palavra_funcao(const char *texto)
+{
+    static const char *lista[] = {
+        "e", "de", "do", "da", "o", "a", "os", "as", "um", "uma",
+        "para", "com", "que", "em", "se", "me", "te", "no", "na",
+        "por", "ao", "à", "ou", "mas", "como",
+        NULL
+    };
+    char palavras[32][64];
+    int n = 0;
+    const char *p = texto;
+    int i = 0;
+
+    while (*p != '\0' && n < 32) {
+        size_t tam = 0;
+
+        while (*p != '\0' && !eh_letra((unsigned char)*p)) {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        while (*p != '\0' && eh_letra((unsigned char)*p) &&
+               tam + 1 < sizeof palavras[0]) {
+            char c = *p;
+
+            if (c >= 'A' && c <= 'Z') {
+                c = (char)(c - 'A' + 'a');
+            }
+            palavras[n][tam++] = c;
+            p++;
+        }
+        while (*p != '\0' && eh_letra((unsigned char)*p)) {
+            p++;
+        }
+        palavras[n][tam] = '\0';
+        n++;
+    }
+    if (n == 0) {
+        return 0;
+    }
+    for (i = 0; lista[i] != NULL; i++) {
+        if (strcmp(palavras[n - 1], lista[i]) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void teste_corte_palavra_funcao(void)
+{
+    Lexicon *lex = lexicon_create();
+    AutoReg *ar = autoreg_create(lex);
+    char resposta[1024];
+    int gerou = 0;
+
+    TESTE(ar != NULL);
+    if (ar == NULL) {
+        lexicon_destroy(lex);
+        return;
+    }
+    /* A cadeia gulosa termina em "de" e em "e": o corte volta ate a
+     * ultima palavra de conteudo. */
+    autoreg_train_text(ar, "o gato dorme no sofá de");
+    autoreg_train_text(ar, "o gato come ração e");
+    /* Sementes de "o que o gato come?": "come" leva a "come ração
+     * e", que corta para 2 palavras (invalido); "gato" leva a
+     * "gato dorme no sofá de", que corta para 4 palavras. */
+    gerou = geracao_responder(ar, "o que o gato come?", resposta,
+                              sizeof resposta);
+    TESTE(gerou == 1);
+    TESTE(strstr(resposta, "sofá") != NULL);
+    TESTE(termina_com_palavra_funcao(resposta) == 0);
+    TESTE(contar_palavras(resposta) == 4);
+    TESTE(tem_repeticao_tripla(resposta) == 0);
+    autoreg_destroy(ar);
+    lexicon_destroy(lex);
+
+    /* Cadeia que so termina em palavra de funcao: apos o corte
+     * restam menos de 3 palavras — falha graciosa, "nao sei". */
+    lex = lexicon_create();
+    ar = autoreg_create(lex);
+    TESTE(ar != NULL);
+    if (ar == NULL) {
+        lexicon_destroy(lex);
+        return;
+    }
+    autoreg_train_text(ar, "o gato come e");
+    autoreg_train_text(ar, "o cachorro corre para");
+    gerou = geracao_responder(ar, "o que o gato come?", resposta,
+                              sizeof resposta);
+    TESTE(gerou == 0);
+    gerou = geracao_responder(ar, "onde o cachorro corre?", resposta,
+                              sizeof resposta);
+    TESTE(gerou == 0);
+    autoreg_destroy(ar);
+    lexicon_destroy(lex);
+}
+
+/* ---------- Multiplas sementes: vence a frase valida mais longa ---------- */
+
+static void teste_multiplas_sementes(void)
+{
+    Lexicon *lex = lexicon_create();
+    AutoReg *ar = autoreg_create(lex);
+    char resposta[1024];
+    int gerou = 0;
+
+    TESTE(ar != NULL);
+    if (ar == NULL) {
+        lexicon_destroy(lex);
+        return;
+    }
+    /* "faz" leva a uma frase valida mas curta (3 palavras); "gato"
+     * leva a uma longa (5 palavras). O codigo antigo pegava a
+     * primeira valida (a curta); o novo avalia todas e escolhe a
+     * mais longa. */
+    autoreg_train_text(ar, "o gato caça ratos no quintal");
+    autoreg_train_text(ar, "faz caretas engraçadas");
+    autoreg_train_text(ar, "o gato faz caretas");
+    gerou = geracao_responder(ar, "o que o gato faz?", resposta,
+                              sizeof resposta);
+    TESTE(gerou == 1);
+    TESTE(strstr(resposta, "quintal") != NULL);
+    TESTE(contar_palavras(resposta) == 5);
+    TESTE(termina_com_palavra_funcao(resposta) == 0);
+    autoreg_destroy(ar);
+    lexicon_destroy(lex);
+
+    /* Empate no tamanho: vence a maior confianca media. "sol" tem
+     * continuacao unica (confianca 1,0); "lua" divide entre duas
+     * continuacoes (confianca 0,5 cada). */
+    lex = lexicon_create();
+    ar = autoreg_create(lex);
+    TESTE(ar != NULL);
+    if (ar == NULL) {
+        lexicon_destroy(lex);
+        return;
+    }
+    autoreg_train_text(ar, "o sol brilha forte");
+    autoreg_train_text(ar, "a lua brilha fraca");
+    autoreg_train_text(ar, "a lua some cedo");
+    gerou = geracao_responder(ar, "sol lua brilha", resposta,
+                              sizeof resposta);
+    TESTE(gerou == 1);
+    TESTE(strstr(resposta, "Sol brilha forte") != NULL);
+    TESTE(contar_palavras(resposta) == 3);
+    autoreg_destroy(ar);
+    lexicon_destroy(lex);
+
+    /* Sem palavra de conteudo na pergunta, nao ha semente: pronomes
+     * como "voce" nao viram mais semente (puxavam cadeias sem
+     * relacao com a pergunta) — cai para "nao sei". */
+    lex = lexicon_create();
+    ar = autoreg_create(lex);
+    TESTE(ar != NULL);
+    if (ar == NULL) {
+        lexicon_destroy(lex);
+        return;
+    }
+    autoreg_train_text(ar, "você pode me ajudar");
+    gerou = geracao_responder(ar, "como você está?", resposta,
+                              sizeof resposta);
+    TESTE(gerou == 0);
+    autoreg_destroy(ar);
+    lexicon_destroy(lex);
+}
+
 /* ---------- Integracao no chat: memoria, geracao, "nao sei" ---------- */
 
 static void ensinar_chat(Brain *b)
@@ -258,12 +435,16 @@ static void teste_geracao_no_chat(void)
     TESTE(strstr(resposta, "Não sei") == NULL);
     TESTE(contar_palavras(resposta) <= GERACAO_MAX_PALAVRAS);
     TESTE(tem_repeticao_tripla(resposta) == 0);
-    /* Memoria forte continua vencendo: fato respondido pela
-     * lembranca, nao pela geracao. */
+    /* Memoria forte continua protegendo o fato seco, mas agora a
+     * resposta e GERADA ("Capital da frança é paris.", com
+     * maiuscula inicial), guiada pela lembranca — nao a copia
+     * literal da lembranca em minusculas. A maiuscula prova que o
+     * caminho de geracao foi usado. */
     soube = brain_respond(b, "qual é a capital da frança?", resposta,
                           sizeof resposta);
     TESTE(soube == 1);
-    TESTE(strstr(resposta, "capital da frança é paris") != NULL);
+    TESTE(strstr(resposta, "paris") != NULL);
+    TESTE(resposta[0] == 'C');
     /* Assunto desconhecido continua "nao sei" + lacuna. */
     soube = brain_respond(b, "qual é a capital do japão?", resposta,
                           sizeof resposta);
@@ -352,11 +533,12 @@ static void teste_geracao_checkpoint(void)
     /* A geracao reconstruiu os bigramas na primeira resposta que
      * precisou do preditor (o checkpoint nao os salva). */
     TESTE(autoreg_pair_count(b2->autoreg) > 0);
-    /* E a memoria continua respondendo depois da carga. */
+    /* E a memoria continua guiando a geracao depois da carga. */
     soube = brain_respond(b2, "qual é a capital da frança?", resposta,
                           sizeof resposta);
     TESTE(soube == 1);
-    TESTE(strstr(resposta, "capital da frança é paris") != NULL);
+    TESTE(strstr(resposta, "paris") != NULL);
+    TESTE(resposta[0] == 'C');
     brain_destroy(b2);
     remover_diretorio_teste(dir);
 }
@@ -366,6 +548,8 @@ int main(void)
     teste_geracao_direta();
     teste_como_vc_pode();
     teste_termino();
+    teste_corte_palavra_funcao();
+    teste_multiplas_sementes();
     teste_geracao_no_chat();
     teste_geracao_checkpoint();
     printf("\ngeração: %u passaram, %u falharam\n", testes_passaram,

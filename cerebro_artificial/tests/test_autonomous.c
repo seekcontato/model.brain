@@ -88,10 +88,12 @@ static void teste_ler_texto_fatos(void)
     TESTE(strcmp(objeto, "paris") == 0);
     TESTE(semmem_query(b->semmem, "café", "é", objeto,
                        (int)sizeof objeto) == 1);
-    TESTE(strcmp(objeto, "bebida") == 0);
+    /* Objeto e a frase completa depois do conector (1.2.0): "uma
+     * bebida", nao so "bebida". */
+    TESTE(strcmp(objeto, "uma bebida") == 0);
     TESTE(semmem_query(b->semmem, "lua", "é", objeto,
                        (int)sizeof objeto) == 1);
-    TESTE(strcmp(objeto, "satélite") == 0);
+    TESTE(strcmp(objeto, "um satélite") == 0);
     /* Fato "X são Y". */
     TESTE(semmem_query(b->semmem, "pássaros", "são", objeto,
                        (int)sizeof objeto) == 1);

@@ -388,3 +388,466 @@ int morph_is_infinitive(const char *word) {
     return word[len - 2] == 'a' || word[len - 2] == 'e' ||
            word[len - 2] == 'i';
 }
+
+/* ---------- Radical para comparacao e abreviacoes (1.2.0) ---------- */
+
+/* Escreve o codepoint cp em UTF-8. Devolve os bytes escritos ou -1. */
+static int utf8_encode_cp_local(unsigned int cp, char *out, int out_size) {
+    if (cp < 0x80) {
+        if (out_size < 1) {
+            return -1;
+        }
+        out[0] = (char)cp;
+        return 1;
+    }
+    if (cp < 0x800) {
+        if (out_size < 2) {
+            return -1;
+        }
+        out[0] = (char)(0xC0 | (cp >> 6));
+        out[1] = (char)(0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (out_size < 3) {
+        return -1;
+    }
+    out[0] = (char)(0xE0 | (cp >> 12));
+    out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    out[2] = (char)(0x80 | (cp & 0x3F));
+    return 3;
+}
+
+/* Dobra um codepoint: minuscula e sem acento (a == á == à == â == ã,
+ * e == é == ê, i == í, o == ó == ô == õ, u == ú == ü, c == ç). So
+ * serve para comparar: a palavra exibida na resposta continua com
+ * a grafia original aprendida. */
+static unsigned int cp_fold(unsigned int cp) {
+    cp = cp_to_lower(cp);
+    switch (cp) {
+        case 0x00E1: case 0x00E0: case 0x00E2: case 0x00E3:
+        case 0x00E4: case 0x00E5:
+            return 'a';
+        case 0x00E9: case 0x00E8: case 0x00EA: case 0x00EB:
+            return 'e';
+        case 0x00ED: case 0x00EC: case 0x00EE: case 0x00EF:
+            return 'i';
+        case 0x00F3: case 0x00F2: case 0x00F4: case 0x00F5:
+        case 0x00F6:
+            return 'o';
+        case 0x00FA: case 0x00F9: case 0x00FB: case 0x00FC:
+            return 'u';
+        case 0x00E7:
+            return 'c';
+        default:
+            return cp;
+    }
+}
+
+/* Quantos codepoints tem a palavra. */
+static int contar_codepoints(const char *word) {
+    unsigned int cps[256];
+    size_t bytes[256];
+
+    if (word == NULL) {
+        return 0;
+    }
+    return decode_word(word, cps, bytes, 256);
+}
+
+/* Sufixos de flexao, do mais longo para o mais curto: o mais longo
+ * tem que ser testado antes ("ando" antes de "o", senao "cantando"
+ * perderia so o "o" e viraria "cantand"). */
+static const char *radical_suffixes[] = {
+    "ando", "endo", "indo", "aram", "eram", "iram", "ado", "ido",
+    "ava", "aria", "ei", "ou", "am", "em", "ar", "er", "ir", "or",
+    "a", "o", "e"
+};
+
+void morph_radical(const char *word, char *out, int out_size) {
+    unsigned int cps[256];
+    size_t bytes[256];
+    int total = 0;
+    int n = 0;
+    int i = 0;
+    size_t usado = 0;
+
+    (void)bytes;
+    if (out == NULL || out_size <= 0) {
+        return;
+    }
+    out[0] = '\0';
+    if (word == NULL || word[0] == '\0') {
+        return;
+    }
+    total = decode_word(word, cps, bytes, 256);
+    if (total == 0) {
+        return;
+    }
+    /* Dobra os codepoints (minuscula, sem acento). */
+    for (i = 0; i < total; i++) {
+        cps[i] = cp_fold(cps[i]);
+    }
+    n = total;
+    if (n < 4) {
+        /* Palavra curta demais: o radical e ela mesma. */
+        for (i = 0; i < n; i++) {
+            char tmp[4];
+            int w = utf8_encode_cp_local(cps[i], tmp, 4);
+
+            if (w > 0 && usado + (size_t)w < (size_t)out_size) {
+                memcpy(out + usado, tmp, (size_t)w);
+                usado += (size_t)w;
+            }
+        }
+        out[usado] = '\0';
+        return;
+    }
+    /* Plural: tira o -s final (so quando sobra palavra com 4+
+     * letras: "gatos" -> "gato", "paris" -> "pari"). */
+    if (n >= 5 && cps[n - 1] == 's') {
+        n--;
+    }
+    /* Flexao: tira o sufixo mais longo que casar, desde que restem
+     * ao menos 3 letras no radical ("funcionar" -> "funcion",
+     * "cantando" -> "cant", "dormem" -> "dorm"). */
+    for (i = 0;
+         i < (int)(sizeof(radical_suffixes) /
+                   sizeof(radical_suffixes[0]));
+         i++) {
+        const char *suf = radical_suffixes[i];
+        size_t slen = strlen(suf);
+        int resto = n - (int)slen;
+        size_t k = 0;
+        int casa = 0;
+
+        if (resto < 3) {
+            continue;
+        }
+        casa = 1;
+        for (k = 0; k < slen; k++) {
+            if (cps[resto + (int)k] != (unsigned char)suf[k]) {
+                casa = 0;
+                break;
+            }
+        }
+        if (casa) {
+            n = resto;
+            break;
+        }
+    }
+    for (i = 0; i < n; i++) {
+        char tmp[4];
+        int w = utf8_encode_cp_local(cps[i], tmp, 4);
+
+        if (w > 0 && usado + (size_t)w < (size_t)out_size) {
+            memcpy(out + usado, tmp, (size_t)w);
+            usado += (size_t)w;
+        }
+    }
+    out[usado] = '\0';
+}
+
+/* 1 se a palavra e de funcao (definida abaixo). */
+static int eh_palavra_funcao_radical(const char *palavra);
+/* 1 se as caudas (o que sobra da palavra depois do radical) sao
+ * flexoes do mesmo paradigma (definida abaixo). */
+static int caudas_compativeis(const char *a, const char *ra,
+                              const char *b, const char *rb);
+
+int morph_mesmo_radical(const char *a, const char *b) {
+    char ra[64];
+    char rb[64];
+    if (a == NULL || b == NULL || a[0] == '\0' || b[0] == '\0') {
+        return 0;
+    }
+    if (strcmp(a, b) == 0) {
+        return 1;
+    }
+    if (contar_codepoints(a) < 4 || contar_codepoints(b) < 4) {
+        return 0;
+    }
+    /* Palavras de funcao nao casam por radical: "como" (pergunta)
+     * e "come"/"comer" (verbo) tem o mesmo radical "com", e "para"
+     * (preposicao) e "parar" tem o mesmo radical "par". Sem essa
+     * trava, "o que o gato come?" casava com "Como você funciona?"
+     * e gerava a resposta errada. */
+    if (eh_palavra_funcao_radical(a) || eh_palavra_funcao_radical(b)) {
+        return 0;
+    }
+    morph_radical(a, ra, sizeof ra);
+    morph_radical(b, rb, sizeof rb);
+    if (contar_codepoints(ra) < 3 || contar_codepoints(rb) < 3) {
+        return 0;
+    }
+    if (strcmp(ra, rb) != 0) {
+        return 0;
+    }
+    /* Mesmo radical nao basta: as caudas (o que sobra depois do
+     * radical) tem que ser flexoes do mesmo paradigma. "frança" e
+     * "francês" tem o mesmo radical "franc", mas as caudas "a" e
+     * "es" sao de paradigmas diferentes (pais x adjetivo de origem)
+     * — sem essa trava, "qual é a capital da frança?" era dado
+     * como conhecido por causa de "O francês é uma língua." e
+     * gerava a capital errada em vez de "não sei". */
+    return caudas_compativeis(a, ra, b, rb);
+}
+
+/* 1 se a palavra e de funcao (pergunta, preposicao, pronome,
+ * adverbio): ela nao casa por radical com palavra de conteudo.
+ * A comparacao usa a forma dobrada (minuscula, sem acento), para
+ * casar tanto "você" quanto "voce". */
+static int eh_palavra_funcao_radical(const char *palavra) {
+    static const char *lista[] = {
+        "como", "para", "sobre", "entre", "quando", "onde", "quem",
+        "qual", "quais", "quanto", "quantos", "quantas", "nada",
+        "ninguem", "alguem", "algo", "tanto", "mesmo", "mesma",
+        "outro", "outra", "cada", "todo", "todos", "antes", "depois",
+        "agora", "hoje", "ontem", "entao", "tambem", "ainda", "nunca",
+        "sempre", "isto", "isso", "esse", "essa", "este", "esta",
+        "aquele", "aquela", "aquilo", "desse", "dessa", "deste",
+        "desta", "daquele", "daquela", "nesse", "nessa", "neste",
+        "nesta", "naquele", "naquela", "minha", "minhas", "teus",
+        "tuas", "seus", "suas", "nosso", "nossa", "deles", "delas",
+        "voce", "eles", "elas", "por", "sem", "com", "mas", "que",
+        "se", "de", "em", "ao", "pelo", "pela", "ja", "nao", "sim",
+        "so", NULL
+    };
+    char dobra[64];
+    size_t usado = 0;
+    size_t p = 0;
+    int i = 0;
+
+    if (palavra == NULL) {
+        return 0;
+    }
+    while (palavra[p] != '\0' && usado + 1 < sizeof dobra) {
+        unsigned int cp = 0;
+        int cons = utf8_decode_cp(palavra + p, &cp);
+        char tmp[4];
+        int w = 0;
+
+        if (cons <= 0) {
+            break;
+        }
+        w = utf8_encode_cp_local(cp_fold(cp), tmp, 4);
+        if (w > 0 && usado + (size_t)w < sizeof dobra) {
+            memcpy(dobra + usado, tmp, (size_t)w);
+            usado += (size_t)w;
+        }
+        p += (size_t)cons;
+    }
+    dobra[usado] = '\0';
+    for (i = 0; lista[i] != NULL; i++) {
+        if (strcmp(dobra, lista[i]) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Dobra uma palavra (minuscula, sem acento) em out. */
+static void dobrar_palavra_local(const char *palavra, char *out,
+                                 size_t out_size) {
+    size_t usado = 0;
+    size_t p = 0;
+
+    out[0] = '\0';
+    if (palavra == NULL || out_size == 0) {
+        return;
+    }
+    while (palavra[p] != '\0' && usado + 1 < out_size) {
+        unsigned int cp = 0;
+        int cons = utf8_decode_cp(palavra + p, &cp);
+        char tmp[4];
+        int w = 0;
+
+        if (cons <= 0) {
+            break;
+        }
+        w = utf8_encode_cp_local(cp_fold(cp), tmp, 4);
+        if (w > 0 && usado + (size_t)w < out_size) {
+            memcpy(out + usado, tmp, (size_t)w);
+            usado += (size_t)w;
+        }
+        p += (size_t)cons;
+    }
+    out[usado] = '\0';
+}
+
+/* 1 se as caudas (o que sobra de cada palavra depois do radical)
+ * sao flexoes do mesmo paradigma. Pares validos (sem ordem):
+ * singular/plural ("", "s"), ("a", "as"), ("o", "os"),
+ * ("e", "es"); genero ("a", "o"), ("a", "e"), ("o", "e"),
+ * ("os", "as"); verbo: infinitivo com as suas formas ("ar", "a"),
+ * ("ar", "ando"), ("er", "e"), ("ir", "e"), ("am", "ar"),
+ * ("em", "er"), ("im", "ir"), ("ado", "a"), ("ido", "e").
+ * Fora da tabela: ("a", "es") — "frança" (pais, cauda "a") e
+ * "francês" (adjetivo de origem, cauda "es") nao sao flexoes uma
+ * da outra, mesmo com o mesmo radical "franc". */
+static int caudas_compativeis(const char *a, const char *ra,
+                              const char *b, const char *rb) {
+    static const char *pares[][2] = {
+        {"", "s"},
+        {"a", "as"}, {"o", "os"}, {"e", "es"},
+        {"a", "o"}, {"a", "e"}, {"o", "e"}, {"os", "as"},
+        {"ar", "a"}, {"ar", "o"}, {"ar", "ando"}, {"ar", "ado"},
+        {"ar", "ada"}, {"ar", "ei"}, {"ar", "ou"}, {"ar", "ava"},
+        {"ar", "aria"}, {"ar", "aram"}, {"ar", "am"}, {"ar", "as"},
+        {"ar", "ia"}, {"ar", "mos"}, {"ar", "des"},
+        {"er", "e"}, {"er", "endo"}, {"er", "ido"}, {"er", "ida"},
+        {"er", "ei"}, {"er", "ou"}, {"er", "em"}, {"er", "es"},
+        {"er", "ia"}, {"er", "mos"}, {"er", "des"},
+        {"ir", "i"}, {"ir", "e"}, {"ir", "indo"}, {"ir", "ido"},
+        {"ir", "ida"}, {"ir", "im"}, {"ir", "is"}, {"ir", "ia"},
+        {"ir", "mos"}, {"ir", "des"},
+        {"am", "a"}, {"em", "e"}, {"am", "o"}, {"em", "o"},
+        {"am", "ar"}, {"em", "er"}, {"im", "ir"},
+        {"am", "em"}, {"am", "im"}, {"em", "im"},
+        {"ando", "a"}, {"endo", "e"}, {"indo", "i"},
+        {"ado", "a"}, {"ido", "e"}, {"ado", "o"}, {"ido", "o"},
+        {"inho", "o"}, {"inho", "a"}, {"zinho", "o"}, {"zinho", "a"},
+        {NULL, NULL}
+    };
+    char dobra_a[64];
+    char dobra_b[64];
+    const char *ta = NULL;
+    const char *tb = NULL;
+    size_t la = 0;
+    size_t lb = 0;
+    int i = 0;
+
+    if (a == NULL || b == NULL || ra == NULL || rb == NULL) {
+        return 0;
+    }
+    dobrar_palavra_local(a, dobra_a, sizeof dobra_a);
+    dobrar_palavra_local(b, dobra_b, sizeof dobra_b);
+    la = strlen(ra);
+    lb = strlen(rb);
+    if (strlen(dobra_a) < la || strlen(dobra_b) < lb) {
+        return 0;
+    }
+    ta = dobra_a + la;
+    tb = dobra_b + lb;
+    if (strcmp(ta, tb) == 0) {
+        return 1; /* mesma cauda: mesma palavra dobrada */
+    }
+    for (i = 0; pares[i][0] != NULL; i++) {
+        if ((strcmp(ta, pares[i][0]) == 0 &&
+             strcmp(tb, pares[i][1]) == 0) ||
+            (strcmp(ta, pares[i][1]) == 0 &&
+             strcmp(tb, pares[i][0]) == 0)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* 1 se o codepoint e uma letra (a-z, A-Z ou letra acentuada latina). */
+static int cp_is_letter_local(unsigned int cp) {
+    if ((cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z')) {
+        return 1;
+    }
+    if (cp >= 0x00C0 && cp <= 0x00FF && cp != 0x00D7 && cp != 0x00F7) {
+        return 1;
+    }
+    return 0;
+}
+
+/* Anexa src em out sem estourar out_size (corta o resto). */
+static void anexar_seguro(char *out, size_t out_size, const char *src,
+                          size_t src_len) {
+    size_t usado = strlen(out);
+
+    if (usado + 1 >= out_size) {
+        return;
+    }
+    if (usado + src_len >= out_size) {
+        src_len = out_size - usado - 1;
+    }
+    memcpy(out + usado, src, src_len);
+    out[usado + src_len] = '\0';
+}
+
+void morph_expandir_abreviacoes(const char *texto, char *out,
+                                size_t out_size) {
+    static const char *abrevs[][2] = {
+        { "vc", "você" }, { "tb", "também" }, { "pq", "porque" },
+        { "q", "que" }, { "td", "tudo" }, { "hj", "hoje" },
+        { "blz", "beleza" }, { "obg", "obrigado" }, { "vlw", "valeu" },
+        { "pf", "por favor" },
+        { NULL, NULL }
+    };
+    size_t i = 0;
+
+    if (out == NULL || out_size <= 0) {
+        return;
+    }
+    out[0] = '\0';
+    if (texto == NULL) {
+        return;
+    }
+    while (texto[i] != '\0') {
+        unsigned int cp = 0;
+        int cons = utf8_decode_cp(texto + i, &cp);
+
+        if (cons <= 0) {
+            break;
+        }
+        if (cp_is_letter_local(cp)) {
+            /* Palavra: junta as letras e procura no mapa. */
+            size_t inicio = i;
+            size_t fim = i;
+            char dobra[64];
+            size_t usado = 0;
+            int k = 0;
+            const char *expansao = NULL;
+
+            while (texto[fim] != '\0') {
+                unsigned int c2 = 0;
+                int c2n = utf8_decode_cp(texto + fim, &c2);
+
+                if (c2n <= 0 || !cp_is_letter_local(c2)) {
+                    break;
+                }
+                fim += (size_t)c2n;
+            }
+            /* Dobra a palavra para a busca (minuscula, sem acento). */
+            {
+                size_t p = inicio;
+
+                while (p < fim && usado + 1 < sizeof dobra) {
+                    unsigned int c3 = 0;
+                    int c3n = utf8_decode_cp(texto + p, &c3);
+                    char tmp[4];
+                    int w = 0;
+
+                    if (c3n <= 0) {
+                        break;
+                    }
+                    w = utf8_encode_cp_local(cp_fold(c3), tmp, 4);
+                    if (w > 0 && usado + (size_t)w < sizeof dobra) {
+                        memcpy(dobra + usado, tmp, (size_t)w);
+                        usado += (size_t)w;
+                    }
+                    p += (size_t)c3n;
+                }
+                dobra[usado] = '\0';
+            }
+            for (k = 0; abrevs[k][0] != NULL; k++) {
+                if (strcmp(dobra, abrevs[k][0]) == 0) {
+                    expansao = abrevs[k][1];
+                    break;
+                }
+            }
+            if (expansao != NULL) {
+                anexar_seguro(out, out_size, expansao, strlen(expansao));
+            } else {
+                anexar_seguro(out, out_size, texto + inicio, fim - inicio);
+            }
+            i = fim;
+        } else {
+            anexar_seguro(out, out_size, texto + i, (size_t)cons);
+            i += (size_t)cons;
+        }
+    }
+}

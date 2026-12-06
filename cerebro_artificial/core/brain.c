@@ -440,11 +440,50 @@ static int extrair_fato(const char *texto, char *sujeito, size_t sujeito_tam,
         return 0;
     }
     limpar_palavra(sujeito, sujeito_tam, tokens[inicio_sujeito]);
-    limpar_palavra(objeto, objeto_tam, tokens[ntok - 1]);
+    /* Objeto: TODAS as palavras depois do conector, nao so a
+     * ultima. "Funcionar é processar palavras para gerar
+     * respostas." tem objeto "processar palavras para gerar
+     * respostas" — guardar so "respostas" fazia o cerebro responder
+     * "funcionar é respostas." (bug da 1.1.1). */
+    objeto[0] = '\0';
+    for (i = conector + 1; i < ntok; i++) {
+        char limpo[64];
+
+        limpar_palavra(limpo, sizeof limpo, tokens[i]);
+        if (limpo[0] == '\0') {
+            continue;
+        }
+        if (objeto[0] != '\0') {
+            size_t n = strlen(objeto);
+
+            if (n + 1 < objeto_tam) {
+                objeto[n] = ' ';
+                objeto[n + 1] = '\0';
+            }
+        }
+        {
+            size_t n = strlen(objeto);
+            size_t resto = 0;
+
+            if (n + 1 < objeto_tam) {
+                resto = objeto_tam - n - 1;
+                strncat(objeto, limpo, resto);
+            }
+        }
+    }
     if (sujeito[0] == '\0' || objeto[0] == '\0') {
         return 0;
     }
     return 1;
+}
+
+/* Extrai um fato "X é Y" (objeto = frase completa). Versao publica
+ * de extrair_fato: o reparo de checkpoints antigos precisa dela
+ * para reconstruir o objeto certo a partir do episodio salvo. */
+int brain_extrair_fato(const char *texto, char *sujeito,
+                       size_t sujeito_tam, char *objeto, size_t objeto_tam)
+{
+    return extrair_fato(texto, sujeito, sujeito_tam, objeto, objeto_tam);
 }
 
 /* Aprende um texto: treina caracteres, lexico, semantica, autorregressao

@@ -192,7 +192,16 @@ AutoReg *autoreg_create(Lexicon *lex) {
         free(ar);
         return NULL;
     }
+    ar->triple_capacity = 128;
+    ar->triples = (WordTrigram *)calloc(ar->triple_capacity,
+                                        sizeof(WordTrigram));
+    if (ar->triples == NULL) {
+        free(ar->pairs);
+        free(ar);
+        return NULL;
+    }
     ar->count = 0;
+    ar->triple_count = 0;
     ar->lex = lex;
     return ar;
 }
@@ -202,6 +211,7 @@ void autoreg_destroy(AutoReg *ar) {
         return;
     }
     free(ar->pairs);
+    free(ar->triples);
     free(ar);
 }
 
@@ -248,6 +258,45 @@ void autoreg_train_text(AutoReg *ar, const char *text) {
         ar->pairs[ar->count].next_id = next;
         ar->pairs[ar->count].count = 1;
         ar->count++;
+    }
+    /* Trigramas: as duas palavras anteriores preveem a proxima. */
+    for (i = 0; i + 2 < n; i++) {
+        unsigned long prev2 = lexicon_add_word(ar->lex, words[i]);
+        unsigned long prev = lexicon_add_word(ar->lex, words[i + 1]);
+        unsigned long next = lexicon_add_word(ar->lex, words[i + 2]);
+        unsigned int k = 0;
+        int achou = 0;
+
+        if (prev2 == 0 || prev == 0 || next == 0) {
+            continue;
+        }
+        for (k = 0; k < ar->triple_count; k++) {
+            if (ar->triples[k].prev2_id == prev2 &&
+                ar->triples[k].prev_id == prev &&
+                ar->triples[k].next_id == next) {
+                ar->triples[k].count++;
+                achou = 1;
+                break;
+            }
+        }
+        if (achou) {
+            continue;
+        }
+        if (ar->triple_count >= ar->triple_capacity) {
+            unsigned int nova = ar->triple_capacity * 2;
+            WordTrigram *novo = (WordTrigram *)realloc(
+                ar->triples, nova * sizeof(WordTrigram));
+            if (novo == NULL) {
+                return;
+            }
+            ar->triples = novo;
+            ar->triple_capacity = nova;
+        }
+        ar->triples[ar->triple_count].prev2_id = prev2;
+        ar->triples[ar->triple_count].prev_id = prev;
+        ar->triples[ar->triple_count].next_id = next;
+        ar->triples[ar->triple_count].count = 1;
+        ar->triple_count++;
     }
 }
 
@@ -304,8 +353,130 @@ int autoreg_predict_next(AutoReg *ar, const char *prev_word,
     return filled;
 }
 
+int autoreg_predict_next2(AutoReg *ar, const char *prev2_word,
+                          const char *prev_word, char out_words[][64],
+                          float *out_probs, int top_n) {
+    WordEntry *prev2 = NULL;
+    WordEntry *prev = NULL;
+    unsigned int idx[1024];
+    unsigned int nidx = 0;
+    unsigned long total = 0;
+    unsigned int i = 0;
+    unsigned int j = 0;
+    int filled = 0;
+
+    if (ar == NULL || ar->lex == NULL || prev_word == NULL ||
+        out_words == NULL || out_probs == NULL || top_n <= 0) {
+        return 0;
+    }
+    /* Sem duas palavras de contexto, ou sem trigrama para elas, o
+     * bigrama responde (backoff). */
+    if (prev2_word == NULL || prev2_word[0] == '\0') {
+        return autoreg_predict_next(ar, prev_word, out_words, out_probs,
+                                    top_n);
+    }
+    prev2 = lexicon_find(ar->lex, prev2_word);
+    prev = lexicon_find(ar->lex, prev_word);
+    if (prev2 == NULL || prev == NULL) {
+        return autoreg_predict_next(ar, prev_word, out_words, out_probs,
+                                    top_n);
+    }
+    for (i = 0; i < ar->triple_count && nidx < 1024; i++) {
+        if (ar->triples[i].prev2_id == prev2->id &&
+            ar->triples[i].prev_id == prev->id) {
+            idx[nidx] = i;
+            nidx++;
+            total += ar->triples[i].count;
+        }
+    }
+    if (nidx == 0 || total == 0) {
+        return autoreg_predict_next(ar, prev_word, out_words, out_probs,
+                                    top_n);
+    }
+    /* Ordena por contagem decrescente (estavel nos empates). */
+    for (i = 0; i < nidx; i++) {
+        for (j = i + 1; j < nidx; j++) {
+            if (ar->triples[idx[j]].count > ar->triples[idx[i]].count) {
+                unsigned int tmp = idx[i];
+                idx[i] = idx[j];
+                idx[j] = tmp;
+            }
+        }
+    }
+    for (i = 0; i < nidx && filled < top_n; i++) {
+        WordEntry *w = lexicon_find_by_id(ar->lex,
+                                          ar->triples[idx[i]].next_id);
+        if (w == NULL) {
+            continue;
+        }
+        snprintf(out_words[filled], 64, "%.63s", w->word);
+        out_probs[filled] =
+            (float)ar->triples[idx[i]].count / (float)total;
+        filled++;
+    }
+    return filled;
+}
+
+int autoreg_predict_trigram(AutoReg *ar, const char *prev2_word,
+                            const char *prev_word, char out_words[][64],
+                            float *out_probs, int top_n) {
+    WordEntry *prev2 = NULL;
+    WordEntry *prev = NULL;
+    unsigned int idx[1024];
+    unsigned int nidx = 0;
+    unsigned long total = 0;
+    unsigned int i = 0;
+    unsigned int j = 0;
+    int filled = 0;
+
+    if (ar == NULL || ar->lex == NULL || prev2_word == NULL ||
+        prev2_word[0] == '\0' || prev_word == NULL ||
+        out_words == NULL || out_probs == NULL || top_n <= 0) {
+        return 0;
+    }
+    prev2 = lexicon_find(ar->lex, prev2_word);
+    prev = lexicon_find(ar->lex, prev_word);
+    if (prev2 == NULL || prev == NULL) {
+        return 0;
+    }
+    for (i = 0; i < ar->triple_count && nidx < 1024; i++) {
+        if (ar->triples[i].prev2_id == prev2->id &&
+            ar->triples[i].prev_id == prev->id) {
+            idx[nidx] = i;
+            nidx++;
+            total += ar->triples[i].count;
+        }
+    }
+    if (nidx == 0 || total == 0) {
+        return 0; /* sem trigrama: sem backoff, a geracao para */
+    }
+    /* Ordena por contagem decrescente (estavel nos empates). */
+    for (i = 0; i < nidx; i++) {
+        for (j = i + 1; j < nidx; j++) {
+            if (ar->triples[idx[j]].count > ar->triples[idx[i]].count) {
+                unsigned int tmp = idx[i];
+                idx[i] = idx[j];
+                idx[j] = tmp;
+            }
+        }
+    }
+    for (i = 0; i < nidx && filled < top_n; i++) {
+        WordEntry *w = lexicon_find_by_id(ar->lex,
+                                          ar->triples[idx[i]].next_id);
+        if (w == NULL) {
+            continue;
+        }
+        snprintf(out_words[filled], 64, "%.63s", w->word);
+        out_probs[filled] =
+            (float)ar->triples[idx[i]].count / (float)total;
+        filled++;
+    }
+    return filled;
+}
+
 void autoreg_generate(AutoReg *ar, const char *seed_word, int n_words,
                       char *out, int out_size) {
+    char anterior2[64];
     char atual[64];
     int geradas = 0;
 
@@ -317,6 +488,7 @@ void autoreg_generate(AutoReg *ar, const char *seed_word, int n_words,
         n_words <= 0) {
         return;
     }
+    anterior2[0] = '\0';
     strncpy(atual, seed_word, sizeof(atual) - 1);
     atual[sizeof(atual) - 1] = '\0';
     strncpy(out, atual, (size_t)out_size - 1);
@@ -325,7 +497,8 @@ void autoreg_generate(AutoReg *ar, const char *seed_word, int n_words,
     while (geradas < n_words) {
         char proximas[8][64];
         float probs[8];
-        int n = autoreg_predict_next(ar, atual, proximas, probs, 1);
+        int n = autoreg_predict_next2(ar, anterior2, atual, proximas,
+                                      probs, 1);
 
         if (n <= 0) {
             break;
@@ -333,6 +506,7 @@ void autoreg_generate(AutoReg *ar, const char *seed_word, int n_words,
         strncat(out, " ", (size_t)out_size - strlen(out) - 1);
         strncat(out, proximas[0],
                 (size_t)out_size - strlen(out) - 1);
+        snprintf(anterior2, sizeof anterior2, "%s", atual);
         strncpy(atual, proximas[0], sizeof(atual) - 1);
         atual[sizeof(atual) - 1] = '\0';
         geradas++;
@@ -352,6 +526,15 @@ void autoreg_limpar(AutoReg *ar)
         return;
     }
     ar->count = 0;
+    ar->triple_count = 0;
+}
+
+unsigned int autoreg_triple_count(const AutoReg *ar)
+{
+    if (ar == NULL) {
+        return 0;
+    }
+    return ar->triple_count;
 }
 
 void autoreg_restore_pair(AutoReg *ar, const char *prev_word,
