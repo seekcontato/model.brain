@@ -41,7 +41,9 @@ void autoreg_destroy(AutoReg *ar);
  * max_words). */
 int autoreg_dividir_palavras(const char *text, char words[][64],
                              int max_words);
-/* Treina com um texto: aprende os bigramas de palavras. */
+/* Treina bigramas e trigramas de cada frase separadamente. Ponto,
+ * !, ?, ; e quebras de linha fecham uma sequencia: nenhuma transicao
+ * e aprendida entre o fim de uma frase e o inicio da seguinte. */
 void autoreg_train_text(AutoReg *ar, const char *text);
 /* Preve as proximas palavras mais provaveis apos prev_word.
  * Preenche out_words com ate top_n. Devolve quantos preencheu. */

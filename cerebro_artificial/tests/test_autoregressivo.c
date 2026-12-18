@@ -271,6 +271,55 @@ static void teste_trigrama(void)
     lexicon_destroy(lex);
 }
 
+/* Trechos separados por pontuacao ou quebra de linha nunca formam
+ * transicoes autorregressivas entre o fim e o inicio de frases. */
+static void teste_limites_de_frase(void)
+{
+    Lexicon *lex = lexicon_create();
+    AutoReg *ar = NULL;
+    char proximas[4][64];
+    float probs[4];
+    int n = 0;
+
+    TESTE(lex != NULL);
+    if (lex == NULL) {
+        return;
+    }
+    ar = autoreg_create(lex);
+    TESTE(ar != NULL);
+    if (ar == NULL) {
+        lexicon_destroy(lex);
+        return;
+    }
+    autoreg_train_text(ar,
+                       "o gato dorme. o cachorro corre? "
+                       "a ave voa; o peixe nada\n o rio corre");
+
+    /* As transicoes dentro de cada frase continuam aprendidas. */
+    n = autoreg_predict_next(ar, "gato", proximas, probs, 4);
+    TESTE(n == 1 && strcmp(proximas[0], "dorme") == 0);
+    n = autoreg_predict_trigram(ar, "o", "cachorro", proximas, probs, 4);
+    TESTE(n == 1 && strcmp(proximas[0], "corre") == 0);
+
+    /* Ponto e interrogacao nao ligam o fim de uma frase ao inicio da
+     * proxima, nem no bigrama nem no trigrama. */
+    n = autoreg_predict_next(ar, "dorme", proximas, probs, 4);
+    TESTE(n == 0);
+    n = autoreg_predict_trigram(ar, "gato", "dorme", proximas, probs, 4);
+    TESTE(n == 0);
+    n = autoreg_predict_next(ar, "corre", proximas, probs, 4);
+    TESTE(n == 0);
+
+    /* Ponto e virgula e quebra de linha tambem fecham a sequencia. */
+    n = autoreg_predict_next(ar, "voa", proximas, probs, 4);
+    TESTE(n == 0);
+    n = autoreg_predict_next(ar, "nada", proximas, probs, 4);
+    TESTE(n == 0);
+
+    autoreg_destroy(ar);
+    lexicon_destroy(lex);
+}
+
 /* ---------- Raiz da palavra e abreviacoes ---------- */
 
 static void teste_radical_abreviacoes(void)
@@ -461,6 +510,7 @@ int main(void)
     teste_extrair_fato_objeto_completo();
     teste_reparo_fato_malformado();
     teste_trigrama();
+    teste_limites_de_frase();
     teste_sem_emenda();
     teste_radical_abreviacoes();
     teste_como_vc_funcionar();

@@ -267,6 +267,9 @@ O que o treino faz, por época:
    numa amostra do próprio texto. Dá para ver o treino melhorando:
    no corpus de exemplo, de **1% antes do treino para 70% na época 1**
    e **71% na época 3**.
+   Cada frase é treinada como uma sequência independente; ponto,
+   `!`, `?`, `;` e quebra de linha impedem que bigramas/trigramas liguem
+   artificialmente o fim de uma frase ao começo da próxima.
 3. **Consolidação de conhecimento.** No fim de cada época, a
    consolidação promove padrões repetidos da memória episódica para
    a memória semântica (fatos e conceitos). O que foi consolidado

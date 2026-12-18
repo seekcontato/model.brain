@@ -169,14 +169,18 @@ void autoreg_destroy(AutoReg *ar) {
     free(ar);
 }
 
-void autoreg_train_text(AutoReg *ar, const char *text) {
+static int autoreg_eh_limite_frase(unsigned char c)
+{
+    return c == '.' || c == '!' || c == '?' || c == ';' ||
+           c == '\n' || c == '\r';
+}
+
+static void autoreg_train_sequence(AutoReg *ar, const char *text)
+{
     char words[256][64];
     int n = 0;
     int i = 0;
 
-    if (ar == NULL || ar->lex == NULL || text == NULL) {
-        return;
-    }
     n = autoreg_dividir_palavras(text, words, 256);
     for (i = 0; i + 1 < n; i++) {
         unsigned long prev = lexicon_add_word(ar->lex, words[i]);
@@ -251,6 +255,38 @@ void autoreg_train_text(AutoReg *ar, const char *text) {
         ar->triples[ar->triple_count].next_id = next;
         ar->triples[ar->triple_count].count = 1;
         ar->triple_count++;
+    }
+}
+
+void autoreg_train_text(AutoReg *ar, const char *text)
+{
+    const char *inicio = NULL;
+    const char *cursor = NULL;
+
+    if (ar == NULL || ar->lex == NULL || text == NULL) {
+        return;
+    }
+    inicio = text;
+    cursor = text;
+    for (;;) {
+        if (*cursor == '\0' ||
+            autoreg_eh_limite_frase((unsigned char)*cursor)) {
+            size_t tamanho = (size_t)(cursor - inicio);
+            char *sequencia = (char *)malloc(tamanho + 1);
+
+            if (sequencia == NULL) {
+                return;
+            }
+            memcpy(sequencia, inicio, tamanho);
+            sequencia[tamanho] = '\0';
+            autoreg_train_sequence(ar, sequencia);
+            free(sequencia);
+            if (*cursor == '\0') {
+                break;
+            }
+            inicio = cursor + 1;
+        }
+        cursor++;
     }
 }
 

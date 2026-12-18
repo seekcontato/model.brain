@@ -7,8 +7,31 @@ Registro do que foi implementado por etapa do plano de referência v1.0
 
 - Linguagem: **C11**, só biblioteca padrão + Pthreads.
 - Compilação: `make` com `-std=c11 -Wall -Wextra -O2` — **0 erros, 0 warnings**.
-- Testes: **3.566/3.566 passaram** (`make all && make test`): entrada 9, neurônios 152, linguagem 279, memória 279, aprendizado 202, integração 825, autônomo 453, treino 97, armazenamento neural 996, respostas 97, geração 78 e autorregressão 99; zero warnings.
+- Testes: **3.599/3.599 passaram** (`make all && make test`): entrada 9, neurônios 152, linguagem 279, memória 279, aprendizado 202, integração 849, autônomo 453, treino 97, armazenamento neural 996, respostas 97, geração 78 e autorregressão 108; zero warnings.
 - Nada publicado no GitHub (publicação separada, depois).
+
+## Limites de sequência no treino autoregressivo
+
+- `autoreg_train_text` tokenizava o texto inteiro depois de remover pontuação,
+  permitindo bigramas/trigramas falsos entre o fim de uma frase e o começo da
+  seguinte. A mesma função também é usada ao reconstruir o preditor de
+  checkpoints a partir das experiências.
+- O treino agora separa as sequências por `.`, `!`, `?`, `;` e quebras de linha
+  LF/CR; aprende bigramas e trigramas dentro de cada segmento e não cria arestas
+  entre segmentos. A tokenização das sementes e o fluxo de seleção de respostas
+  não foram alterados.
+- `test_autoregressivo` verifica que transições internas continuam disponíveis
+  e que ponto, interrogação, ponto e vírgula e newline não produzem transições
+  cruzadas; passou **108/108**. `make all && make test` passou **3.599/3.599**,
+  sem falhas ou warnings; `git diff --check` limpo.
+- Treino real do preditor via `--treinar` com `data/fatos_mundo.txt`, 3 épocas e
+  lotes de 200: **121 frases por época, 363 processadas**. O CLI mediu a previsão
+  da próxima palavra em **0% antes → 47% → 48% → 48%**. O checkpoint
+  `build/autoregressive_train_fatos_mundo/checkpoint` foi recarregado; contém
+  272 registros de bigrama e 276 de trigrama. Na verificação pós-carga com
+  amostra de 200, a previsão top-1 foi 47%.
+- Reprodução: `./build/cerebro --treinar data/fatos_mundo.txt 3 200
+  build/autoregressive_train_fatos_mundo` (em `cerebro_artificial`).
 
 ## Auditoria de fronteiras de alias e consultas de capital
 
