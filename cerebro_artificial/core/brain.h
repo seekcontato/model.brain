@@ -64,7 +64,7 @@ typedef struct Brain {
     /* Estado global. */
     unsigned long tick;
     unsigned long next_neuron_id;
-    pthread_mutex_t lock;
+    pthread_mutex_t lock; /* protege estado/modelo contra worker e checkpoints */
 } Brain;
 
 Brain *brain_create(const char *name);
@@ -76,11 +76,12 @@ void brain_tick(Brain *brain);
  * e registra a experiencia. is_fact=1 indica fato confirmado. */
 void brain_learn_text(Brain *brain, const char *text, int is_fact);
 /* Extrai um fato "X é Y" de uma frase simples (objeto = frase
- * completa depois do conector). Devolve 1 se achou. Usado pelo
- * reparo de checkpoints antigos (fatos salvos com o objeto
- * truncado na ultima palavra). */
+ * completa depois do conector). Devolve 1 se achou; devolve 0 quando
+ * há marcador lexical conhecido de negação, pois o esquema não guarda
+ * polaridade. Usado pelo reparo de checkpoints antigos. */
 int brain_extrair_fato(const char *texto, char *sujeito,
-                       size_t sujeito_tam, char *objeto, size_t objeto_tam);/* Responde a uma entrada (ciclo completo de dialogo). Devolve 1 se
+                       size_t sujeito_tam, char *objeto, size_t objeto_tam);
+/* Responde a uma entrada (ciclo completo de dialogo). Devolve 1 se
  * respondeu, 0 se nao soube. */
 int brain_respond(Brain *brain, const char *input, char *out, size_t out_size);
 /* Salva/carrega o cerebro inteiro (checkpoints). Devolve 1 se ok. */

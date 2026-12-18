@@ -1,13 +1,14 @@
 /* test_respostas.c - Testes das respostas melhoradas: melhor lembranca
  * como GUIA da geracao (uma frase so, sem despejar tudo), limiar de
  * relevancia, identidade, saudacoes, compatibilidade com checkpoint
- * v1 (formato antigo) e desempenho da busca com ~1000 episodios.
- * Na 1.2.0 o cerebro responde como modelo autorregressivo: a
- * resposta e GERADA ("Capital da frança é paris.", com maiuscula
- * inicial), nao a lembranca em minusculas — por isso as checagens
- * de conteudo sao insensiveis a maiusculas (contem_ci).
+ * v1 (formato antigo) e latencia de parede com 1.304 episodios fixos.
+ * O modelo autorregressivo guia perguntas comuns; o template estrito
+ * de capital exige Country/City explícitos e retorna o fato aprendido.
+ * Por isso as checagens de conteudo sao insensiveis a maiusculas
+ * (contem_ci).
  * Usa assert e imprime quantos testes passaram.
  * Em pt-BR. */
+#define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +28,7 @@
 #include "storage/checkpoint.h"
 #include "storage/neural_storage.h"
 #include "storage/vocabulary_storage.h"
+#include "legacy_network_fixture.h"
 
 static unsigned int testes_passaram = 0;
 static unsigned int testes_total = 0;
@@ -41,9 +43,39 @@ static unsigned int testes_total = 0;
     } \
 } while (0)
 
-/* 1 se texto contem agulha (minuscula), ignorando maiusculas e
- * minusculas. A resposta gerada comeca com maiuscula ("Capital da
- * frança é paris."), a lembranca era toda minuscula. */
+/* Tempo de parede monotônico: inclui espera por locks e escalonamento,
+ * ao contrário de clock(), que mede tempo de CPU do processo. */
+static double tempo_monotonico_ms(void)
+{
+    struct timespec agora;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &agora) != 0) {
+        return -1.0;
+    }
+    return (double)agora.tv_sec * 1000.0 +
+           (double)agora.tv_nsec / 1000000.0;
+}
+
+static int comparar_latencias(const void *a, const void *b)
+{
+    double x = *(const double *)a;
+    double y = *(const double *)b;
+
+    return (x > y) - (x < y);
+}
+
+/* brain_respond registra cada turno como episódio. Removemos só esse
+ * registro, mantendo fixa a memória pesquisada em cada amostra; o lock
+ * protege a estrutura compartilhada com o worker. */
+static void restaurar_episodios(Brain *brain, unsigned int quantidade)
+{
+    pthread_mutex_lock(&brain->lock);
+    brain->episodic->count = quantidade;
+    pthread_mutex_unlock(&brain->lock);
+}
+
+/* 1 se texto contem agulha, ignorando maiusculas e minusculas; os fatos
+ * retornados pelo template estrito preservam a grafia aprendida. */
 static int contem_ci(const char *texto, const char *agulha)
 {
     char baixa[1024];
@@ -98,8 +130,9 @@ static void caminho_teste(char *dst, size_t dst_size, const char *nome)
 static void remover_diretorio_teste(const char *dir)
 {
     static const char *arquivos[] = {
-        "networks.bin", "vocabulary.txt", "facts.txt", "episodes.txt",
-        "concepts.txt", "relations.txt", "brain.json", NULL
+        "networks.bin", "adaptive_network.bin", "token_bindings.txt",
+        "vocabulary.txt", "facts.txt", "episodes.txt", "concepts.txt",
+        "relations.txt", "brain.json", NULL
     };
     int i = 0;
 
@@ -117,6 +150,8 @@ static void remover_diretorio_teste(const char *dir)
  * real: fatos, dialogos e uma frase generica sem relacao. */
 static void ensinar_demo(Brain *b)
 {
+    brain_learn_text(b, "França é um país", 1);
+    brain_learn_text(b, "Paris é uma cidade", 1);
     brain_learn_text(b, "A capital da França é Paris", 1);
     brain_learn_text(b, "O café é uma bebida", 1);
     brain_learn_text(b, "Os pássaros são animais", 1);
@@ -144,8 +179,7 @@ static void teste_melhor_lembranca(void)
     ensinar_demo(b);
     /* Fato com resposta direta: uma frase, sem despejar as outras
      * lembrancas e sem o fato "de" (parte-de nao responde "o que e?").
-     * Na 1.2.0 a resposta e GERADA ("Capital da frança é paris."),
-     * guiada pela lembranca — o conteudo continua o mesmo. */
+     * O template de capital tipado retorna a alegação factual aprendida. */
     soube = brain_respond(b, "qual é a capital da frança?", resposta,
                           sizeof resposta);
     TESTE(soube == 1);
@@ -195,6 +229,90 @@ static void teste_limiar_relevancia(void)
                           sizeof resposta);
     TESTE(soube == 0);
     TESTE(strstr(resposta, "Não sei") != NULL);
+    brain_destroy(b);
+}
+
+/* ---------- Inferencia de categorias na conversa comum ---------- */
+
+static void teste_inferencia_categoria(void)
+{
+    Brain *b = brain_create("Teste");
+    char resposta[1024];
+    int soube;
+
+    TESTE(b != NULL);
+    if (b == NULL) {
+        return;
+    }
+    brain_learn_text(b, "cachorro é mamífero", 1);
+    brain_learn_text(b, "mamífero é animal", 1);
+    soube = brain_respond(b, "cachorro é um animal?", resposta,
+                          sizeof resposta);
+    TESTE(soube == 1);
+    TESTE(strstr(resposta, "cachorro é um animal") != NULL);
+    TESTE(strstr(resposta, "2 elos") != NULL);
+
+    soube = brain_respond(b, "elefante é mamífero?", resposta,
+                          sizeof resposta);
+    TESTE(soube == 0);
+    TESTE(strstr(resposta, "informação suficiente") != NULL);
+    TESTE(auto_gaps_abertas(b) == 1);
+    brain_destroy(b);
+}
+
+/* ---------- Fato sem confianca nao pode sustentar uma resposta ---------- */
+
+static void teste_confianca_zero_nao_responde(void)
+{
+    Brain *b = brain_create("Teste");
+    char resposta[1024];
+    int soube = 0;
+
+    TESTE(b != NULL);
+    if (b == NULL) {
+        return;
+    }
+    brain_learn_text(b, "Pinguins são aves.", 1);
+    pthread_mutex_lock(&b->lock);
+    TESTE(semmem_reinforce_fact(b->semmem, "pinguins", "são", "aves",
+                                -0.9f) == 1);
+    pthread_mutex_unlock(&b->lock);
+    TESTE(semmem_fact_confidence(b->semmem, "pinguins", "são", "aves") ==
+          0.0f);
+    soube = brain_respond(b, "pinguins são aves?", resposta,
+                          sizeof resposta);
+    TESTE(soube == 0);
+    TESTE(strstr(resposta, "informação suficiente") != NULL);
+    brain_destroy(b);
+}
+
+/* ---------- Relacao nao transitiva: consulta exata de "de" ---------- */
+
+static void teste_relacao_de_direta(void)
+{
+    Brain *b = brain_create("Teste");
+    AutoLearnStats stats;
+    char resposta[1024];
+    int soube;
+
+    TESTE(b != NULL);
+    if (b == NULL) {
+        return;
+    }
+    auto_stats_init(&stats);
+    TESTE(auto_learn_text(b, "O livro de João.", &stats) == 1);
+    TESTE(semmem_fact_confidence(b->semmem, "livro", "de", "joão") >
+          0.89f);
+    soube = brain_respond(b, "O livro de João?", resposta, sizeof resposta);
+    TESTE(soube == 1);
+    TESTE(contem_ci(resposta, "livro de joão") != 0);
+    soube = brain_respond(b, "O livro de Maria?", resposta, sizeof resposta);
+    TESTE(soube == 0);
+    TESTE(strstr(resposta, "informação suficiente") != NULL);
+    /* O fato “livro de João” não autoriza invertê-lo em “João de livro”. */
+    soube = brain_respond(b, "João de livro?", resposta, sizeof resposta);
+    TESTE(soube == 0);
+    TESTE(strstr(resposta, "informação suficiente") != NULL);
     brain_destroy(b);
 }
 
@@ -286,8 +404,9 @@ static void teste_checkpoint_v1(void)
     char resposta[1024];
     int soube = 0;
 
-    /* O formato do checkpoint nao mudou: versao 1 do networks.bin. */
-    TESTE(NEURAL_STORAGE_VERSION == 1);
+    /* A escrita atual e v2; esta fixture exercita a rota de leitura v1. */
+    TESTE(NEURAL_STORAGE_VERSION == 2);
+    TESTE(NEURAL_STORAGE_LEGACY_VERSION == 1);
     TESTE(b != NULL);
     if (b == NULL) {
         return;
@@ -304,11 +423,12 @@ static void teste_checkpoint_v1(void)
     brain_tick(b);
     brain_tick(b);
 
-    /* networks.bin e vocabulary.txt no formato v1 (mesmas funcoes de
-     * sempre); os demais arquivos escritos a mao no formato de texto
+    /* networks.bin e vocabulary.txt no formato v1; os demais arquivos
+     * escritos a mao no formato de texto
      * documentado do checkpoint v1. */
     snprintf(caminho, sizeof caminho, "%.1000s/networks.bin", dir);
-    TESTE(neural_storage_save(b->linguistic->networks[0], caminho) == 1);
+    TESTE(test_write_legacy_network_v1(b->linguistic->networks[0],
+                                       caminho) == 1);
     snprintf(caminho, sizeof caminho, "%.1000s/vocabulary.txt", dir);
     TESTE(vocabulary_storage_save(b->lexicon, caminho) == 1);
     snprintf(caminho, sizeof caminho, "%.1000s/facts.txt", dir);
@@ -338,8 +458,8 @@ static void teste_checkpoint_v1(void)
                          "}\n") == 1);
     brain_destroy(b);
 
-    /* A versao nova carrega o checkpoint v1: lexico, fatos, episodios,
-     * nome e tick voltam, e o cerebro responde sobre o que aprendeu. */
+    /* O checkpoint v1 carrega seus fatos de quatro campos como Unknown;
+     * a consulta estrita de capital não promove país/cidade por contexto. */
     b2 = brain_create("Outro");
     TESTE(b2 != NULL);
     if (b2 == NULL) {
@@ -355,52 +475,102 @@ static void teste_checkpoint_v1(void)
     TESTE(b2->tick == 2);
     soube = brain_respond(b2, "qual é a capital da frança?", resposta,
                           sizeof resposta);
-    TESTE(soube == 1);
-    TESTE(contem_ci(resposta, "capital da frança é paris") != 0);
+    TESTE(semmem_entity_type(b2->semmem, "frança") ==
+          SEMANTIC_ENTITY_UNKNOWN);
+    TESTE(semmem_entity_type(b2->semmem, "paris") ==
+          SEMANTIC_ENTITY_UNKNOWN);
+    TESTE(soube == 0);
+    TESTE(strstr(resposta, "Não sei") != NULL);
+    TESTE(strstr(resposta, "paris") == NULL);
+    TESTE(gaps_get(b2->gaps, 0) != NULL &&
+          gaps_get(b2->gaps, 0)->expected_context_type ==
+              SEMANTIC_ENTITY_COUNTRY);
     brain_destroy(b2);
     remover_diretorio_teste(dir);
 }
 
-/* ---------- Desempenho: resposta rapida com ~1000 episodios ---------- */
+/* ---------- Latencia de parede: 300 respostas com 1.304 episodios ---------- */
 
 static void teste_desempenho(void)
 {
+    enum { NUM_AMOSTRAS = 300, NUM_EPISODIOS = 1304 };
+    static const char *perguntas[] = {
+        "qual é a capital da frança?",
+        "oi tudo bem",
+        "faça o need for speed em 3d"
+    };
     Brain *b = brain_create("Teste");
     char resposta[1024];
     char frase[256];
     int i = 0;
     int r = 0;
-    clock_t inicio = 0;
-    clock_t fim = 0;
+    int q = 0;
+    int relogio_ok = 1;
+    unsigned int episodios_base = 0;
+    size_t amostras = 0;
+    size_t indice_p95 = 0;
+    double latencias_ms[NUM_AMOSTRAS];
+    double inicio = 0.0;
+    double fim = 0.0;
+    double soma_ms = 0.0;
     double media_ms = 0.0;
 
     TESTE(b != NULL);
     if (b == NULL) {
         return;
     }
-    for (i = 0; i < 1000; i++) {
+    for (i = 0; i < 1300; i++) {
         snprintf(frase, sizeof frase,
                  "O item %d é um exemplo de teste número %d.", i, i);
         brain_learn_text(b, frase, 0);
     }
+    brain_learn_text(b, "França é um país", 1);
+    brain_learn_text(b, "Paris é uma cidade", 1);
     brain_learn_text(b, "A capital da França é Paris", 1);
     brain_learn_text(b, "Assistente: Tudo bem, obrigado.", 0);
-    TESTE(episodic_count(b->episodic) >= 1000);
-    inicio = clock();
-    for (r = 0; r < 100; r++) {
-        brain_respond(b, "qual é a capital da frança?", resposta,
-                      sizeof resposta);
-        brain_respond(b, "oi tudo bem", resposta, sizeof resposta);
-        brain_respond(b, "faça o need for speed em 3d", resposta,
-                      sizeof resposta);
+    episodios_base = episodic_count(b->episodic);
+    TESTE(episodios_base == NUM_EPISODIOS);
+    if (episodios_base != NUM_EPISODIOS) {
+        brain_destroy(b);
+        return;
     }
-    fim = clock();
-    media_ms = (double)(fim - inicio) * 1000.0 / (double)CLOCKS_PER_SEC / 300.0;
-    printf("  desempenho: media de %.3f ms/resposta com %u episodios\n",
-           media_ms, episodic_count(b->episodic));
-    /* Limite folgado (o telefone e mais lento que a VM): a busca em
-     * uma passada nao pode passar de 20 ms por resposta em media. */
-    TESTE(media_ms < 20.0);
+    /* Aquece uma vez cada caso; remove o episódio de conversa para que
+     * todas as medições continuem usando o mesmo conjunto de 1.304. */
+    for (q = 0; q < 3; q++) {
+        brain_respond(b, perguntas[q], resposta, sizeof resposta);
+        restaurar_episodios(b, episodios_base);
+    }
+    for (r = 0; r < 100; r++) {
+        for (q = 0; q < 3; q++) {
+            inicio = tempo_monotonico_ms();
+            brain_respond(b, perguntas[q], resposta, sizeof resposta);
+            fim = tempo_monotonico_ms();
+            if (inicio < 0.0 || fim < inicio) {
+                relogio_ok = 0;
+            } else {
+                latencias_ms[amostras++] = fim - inicio;
+            }
+            restaurar_episodios(b, episodios_base);
+        }
+    }
+    TESTE(relogio_ok && amostras == NUM_AMOSTRAS);
+    TESTE(episodic_count(b->episodic) == episodios_base);
+    if (amostras > 0) {
+        for (i = 0; (size_t)i < amostras; i++) {
+            soma_ms += latencias_ms[i];
+        }
+        media_ms = soma_ms / (double)amostras;
+        qsort(latencias_ms, amostras, sizeof latencias_ms[0],
+              comparar_latencias);
+        indice_p95 = (amostras * 95u + 99u) / 100u - 1u;
+        printf("  latencia de parede (CLOCK_MONOTONIC): media %.3f ms/resposta, "
+               "p95 %.3f ms, max %.3f ms; %zu amostras, %u episodios fixos\n",
+               media_ms, latencias_ms[indice_p95],
+               latencias_ms[amostras - 1], amostras,
+               episodic_count(b->episodic));
+        /* Orçamento de regressão: média abaixo de 20 ms por resposta. */
+        TESTE(media_ms < 20.0);
+    }
     /* E continua respondendo certo com a memoria cheia. */
     TESTE(brain_respond(b, "qual é a capital da frança?", resposta,
                         sizeof resposta) == 1);
@@ -412,6 +582,9 @@ int main(void)
 {
     teste_melhor_lembranca();
     teste_limiar_relevancia();
+    teste_inferencia_categoria();
+    teste_confianca_zero_nao_responde();
+    teste_relacao_de_direta();
     teste_identidade();
     teste_saudacoes();
     teste_checkpoint_v1();

@@ -2,56 +2,10 @@
  * Aprende silabas, prefixos, sufixos e radicais do portugues com
  * regras simples baseadas em grupos de vogais. */
 #include "language/morphology.h"
+#include "language/utf8_util.h"
 
 #include <string.h>
 
-/* Decodifica um codepoint UTF-8. Devolve os bytes consumidos (>= 1). */
-static int utf8_decode_cp(const char *s, unsigned int *cp) {
-    unsigned char c0 = (unsigned char)s[0];
-    if (c0 < 0x80) {
-        *cp = c0;
-        return 1;
-    }
-    if ((c0 & 0xE0) == 0xC0) {
-        unsigned char c1 = (unsigned char)s[1];
-        if ((c1 & 0xC0) != 0x80) {
-            *cp = c0;
-            return 1;
-        }
-        *cp = ((unsigned int)(c0 & 0x1F) << 6) |
-              (unsigned int)(c1 & 0x3F);
-        return 2;
-    }
-    if ((c0 & 0xF0) == 0xE0) {
-        unsigned char c1 = (unsigned char)s[1];
-        unsigned char c2 = (unsigned char)s[2];
-        if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80) {
-            *cp = c0;
-            return 1;
-        }
-        *cp = ((unsigned int)(c0 & 0x0F) << 12) |
-              ((unsigned int)(c1 & 0x3F) << 6) |
-              (unsigned int)(c2 & 0x3F);
-        return 3;
-    }
-    if ((c0 & 0xF8) == 0xF0) {
-        unsigned char c1 = (unsigned char)s[1];
-        unsigned char c2 = (unsigned char)s[2];
-        unsigned char c3 = (unsigned char)s[3];
-        if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80 ||
-            (c3 & 0xC0) != 0x80) {
-            *cp = c0;
-            return 1;
-        }
-        *cp = ((unsigned int)(c0 & 0x07) << 18) |
-              ((unsigned int)(c1 & 0x3F) << 12) |
-              ((unsigned int)(c2 & 0x3F) << 6) |
-              (unsigned int)(c3 & 0x3F);
-        return 4;
-    }
-    *cp = c0;
-    return 1;
-}
 
 /* Minuscula de um codepoint (ASCII e acentos do portugues). */
 static unsigned int cp_to_lower(unsigned int cp) {
@@ -753,19 +707,29 @@ static int cp_is_letter_local(unsigned int cp) {
     return 0;
 }
 
-/* Anexa src em out sem estourar out_size (corta o resto). */
+/* Anexa o prefixo que couber sem cortar um codepoint UTF-8. */
 static void anexar_seguro(char *out, size_t out_size, const char *src,
                           size_t src_len) {
     size_t usado = strlen(out);
+    size_t limite = 0;
+    size_t n = 0;
 
     if (usado + 1 >= out_size) {
         return;
     }
-    if (usado + src_len >= out_size) {
-        src_len = out_size - usado - 1;
+    limite = out_size - usado - 1;
+    while (n < src_len) {
+        unsigned int cp = 0;
+        int cons = utf8_decode_cp(src + n, &cp);
+
+        if (cons <= 0 || (size_t)cons > src_len - n ||
+            (size_t)cons > limite - n) {
+            break;
+        }
+        n += (size_t)cons;
     }
-    memcpy(out + usado, src, src_len);
-    out[usado + src_len] = '\0';
+    memcpy(out + usado, src, n);
+    out[usado + n] = '\0';
 }
 
 void morph_expandir_abreviacoes(const char *texto, char *out,

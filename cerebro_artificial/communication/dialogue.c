@@ -34,6 +34,7 @@
 #include "cognition/verbal_thought.h"
 #include "language/geracao.h"
 #include "language/morphology.h"
+#include "language/utf8_util.h"
 #include "language/semantic_network.h"
 #include "storage/checkpoint.h"
 #include "learning/autonomous_learning.h"
@@ -470,6 +471,9 @@ static void ranquear_fatos(Brain *brain, char palavras[][64],
         float score = 0.0f;
         char texto[512];
 
+        if (!(fato->confidence > 0.0f)) {
+            continue;
+        }
         snprintf(juncao, sizeof juncao, "%s %s", fato->subject,
                  fato->object);
         dobrar_acentos(dobrada, sizeof dobrada, juncao);
@@ -680,6 +684,672 @@ static int buscar_melhor_resposta(Brain *brain, const char *input,
     return 1;
 }
 
+/* Consulta fatos aprendidos. Apenas relações com transitividade explícita
+ * ("é"/"são" e "faz parte de") permitem inferência encadeada; as demais
+ * só aceitam correspondência direta.
+ * Retorna 1 se sabe, -1 se reconheceu a consulta sem evidência e 0 se
+ * não é um formato de fato que o extrator reconheça. */
+static int responder_consulta_fato(Brain *brain, const char *input,
+                                   char *out, size_t out_size,
+                                   float *confidence)
+{
+    AutoFato fatos[2];
+    int count;
+    int i;
+
+    if (brain == NULL || input == NULL || out == NULL || out_size == 0 ||
+        !auto_eh_pergunta(input)) {
+        return 0;
+    }
+    count = auto_extrair_fatos(input, fatos, 2);
+    for (i = 0; i < count; i++) {
+        float fato_confidence = 0.0f;
+        unsigned int depth = 0;
+        int result;
+
+        /* Evita interpretar consultas como "qual é a capital...?" como
+         * uma afirmação sobre a categoria chamada "qual". */
+        if (strcmp(fatos[i].subject, "qual") == 0 ||
+            strcmp(fatos[i].subject, "quais") == 0 ||
+            strcmp(fatos[i].subject, "que") == 0 ||
+            strcmp(fatos[i].subject, "quem") == 0 ||
+            strcmp(fatos[i].subject, "como") == 0 ||
+            strcmp(fatos[i].subject, "onde") == 0 ||
+            strcmp(fatos[i].subject, "quando") == 0 ||
+            strcmp(fatos[i].subject, "quanto") == 0 ||
+            strcmp(fatos[i].subject, "quantos") == 0 ||
+            strcmp(fatos[i].subject, "quantas") == 0) {
+            continue;
+        }
+        result = semmem_entails(brain->semmem, fatos[i].subject,
+                                fatos[i].relation, fatos[i].object,
+                                &fato_confidence, &depth);
+        if (result) {
+            snprintf(out, out_size,
+                     "Sim, Senhor: sei que %s %s %s (confiança %.0f%%, "
+                     "%u elo%s).",
+                     fatos[i].subject, fatos[i].relation, fatos[i].object,
+                     (double)(fato_confidence * 100.0f), depth,
+                     depth == 1 ? "" : "s");
+            if (confidence != NULL) {
+                *confidence = fato_confidence;
+            }
+            return 1;
+        }
+        snprintf(out, out_size,
+                 "Ainda não tenho informação suficiente para afirmar "
+                 "que %s %s %s, Senhor.",
+                 fatos[i].subject, fatos[i].relation, fatos[i].object);
+        if (confidence != NULL) {
+            *confidence = 0.2f;
+        }
+        return -1;
+    }
+    return 0;
+}
+
+static int pergunta_termina_com_interrogacao_unica(const char *texto)
+{
+    const char *p = NULL;
+    const char *interrogacao = NULL;
+    unsigned int quantidade = 0;
+
+    if (texto == NULL) {
+        return 0;
+    }
+    for (p = texto; *p != '\0'; p++) {
+        if (*p == '?') {
+            interrogacao = p;
+            quantidade++;
+        } else if (*p != ' ' && *p != '\t' && *p != '\r' && *p != '\n' &&
+                   !eh_letra_palavra((unsigned char)*p)) {
+            return 0;
+        }
+    }
+    if (quantidade != 1 || interrogacao == NULL) {
+        return 0;
+    }
+    p = interrogacao;
+    while (p > texto &&
+           (p[-1] == ' ' || p[-1] == '\t' || p[-1] == '\r' || p[-1] == '\n')) {
+        p--;
+    }
+    if (p == texto || !eh_letra_palavra((unsigned char)p[-1])) {
+        return 0;
+    }
+    for (p = interrogacao + 1; *p != '\0'; p++) {
+        if (*p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Extrai o país apenas dos templates estritos reconhecidos pelas lacunas:
+ * "qual é a capital de/do/da/dos/das X?", "qual a capital ...", a forma
+ * sem artigo "qual capital de/do/da X?" e a elíptica "capital de/do/da/dos/das
+ * X?"; X tem uma ou duas palavras. Variações que não casam exatamente são
+ * recusadas se contiverem uma entidade conhecida, em vez de cair na busca
+ * genérica e recuperar um fato parcial. */
+static int extrair_pais_pergunta_capital(Brain *brain, const char *input,
+                                         char *pais, size_t pais_size)
+{
+    char tokens[16][64];
+    int n_tokens = 0;
+    int i = 0;
+    int indice_preposicao = 0;
+    int inicio_pais = 0;
+    int sem_artigo = 0;
+    size_t usado = 0;
+
+    if (input == NULL || pais == NULL || pais_size == 0) {
+        return 0;
+    }
+    pais[0] = '\0';
+    if (!pergunta_termina_com_interrogacao_unica(input)) {
+        return 0;
+    }
+    n_tokens = auto_tokenizar(input, tokens, 16);
+    if (n_tokens >= 3 && n_tokens <= 4 &&
+        utf8_casecmp(tokens[0], "capital") == 0) {
+        indice_preposicao = 1;
+        inicio_pais = 2;
+    } else {
+        if (n_tokens < 4 || n_tokens >= 16 ||
+            utf8_casecmp(tokens[0], "qual") != 0) {
+            return 0;
+        }
+        if (n_tokens >= 6 && utf8_casecmp(tokens[1], "é") == 0 &&
+            utf8_casecmp(tokens[2], "a") == 0 &&
+            utf8_casecmp(tokens[3], "capital") == 0) {
+            indice_preposicao = 4;
+            inicio_pais = 5;
+        } else if (utf8_casecmp(tokens[1], "a") == 0 &&
+                   utf8_casecmp(tokens[2], "capital") == 0) {
+            indice_preposicao = 3;
+            inicio_pais = 4;
+        } else if (utf8_casecmp(tokens[1], "capital") == 0) {
+            indice_preposicao = 2;
+            inicio_pais = 3;
+            sem_artigo = 1;
+        } else {
+            return 0;
+        }
+    }
+    if (n_tokens <= inicio_pais || n_tokens - inicio_pais > 2) {
+        return 0;
+    }
+    if (sem_artigo) {
+        if (utf8_casecmp(tokens[indice_preposicao], "de") != 0 &&
+             utf8_casecmp(tokens[indice_preposicao], "do") != 0 &&
+             utf8_casecmp(tokens[indice_preposicao], "da") != 0) {
+            return 0;
+        }
+    } else if (utf8_casecmp(tokens[indice_preposicao], "de") != 0 &&
+               utf8_casecmp(tokens[indice_preposicao], "do") != 0 &&
+               utf8_casecmp(tokens[indice_preposicao], "da") != 0 &&
+               utf8_casecmp(tokens[indice_preposicao], "dos") != 0 &&
+               utf8_casecmp(tokens[indice_preposicao], "das") != 0) {
+        return 0;
+    }
+    for (i = 0; i < n_tokens; i++) {
+        if (strlen(tokens[i]) >= sizeof tokens[i] - 1) {
+            return 0;
+        }
+    }
+    for (i = inicio_pais; i < n_tokens; i++) {
+        size_t tamanho = strlen(tokens[i]);
+        size_t espaco = usado > 0 ? 1u : 0u;
+
+        if (usado + espaco + tamanho >= pais_size) {
+            pais[0] = '\0';
+            return 0;
+        }
+        if (espaco > 0) {
+            pais[usado++] = ' ';
+        }
+        memcpy(pais + usado, tokens[i], tamanho);
+        usado += tamanho;
+    }
+    pais[usado] = '\0';
+    /* Se a frase contém o nome de uma entidade já tipada seguido de outro
+     * token, não absorve esse sufixo como parte do nome Country. Preserva
+     * países compostos quando a frase inteira tem tipo Country. */
+    if (n_tokens - inicio_pais == 2 && brain != NULL &&
+        brain->semmem != NULL &&
+        semmem_entity_type(brain->semmem, pais) != SEMANTIC_ENTITY_COUNTRY &&
+        semmem_entity_type(brain->semmem, tokens[inicio_pais]) !=
+            SEMANTIC_ENTITY_UNKNOWN) {
+        pais[0] = '\0';
+        return 0;
+    }
+    return usado > 0;
+}
+
+static int entidade_tem_tipo_explicito_nao_pais(const SemanticMemory *sm,
+                                                const char *entidade)
+{
+    unsigned int i = 0;
+
+    if (sm == NULL || entidade == NULL) {
+        return 1;
+    }
+    for (i = 0; i < sm->count; i++) {
+        const Fact *fato = &sm->facts[i];
+
+        if (fato->confidence > 0.0f &&
+            utf8_casecmp(fato->subject, entidade) == 0 &&
+            fato->subject_type != SEMANTIC_ENTITY_UNKNOWN &&
+            fato->subject_type != SEMANTIC_ENTITY_COUNTRY) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* 0 sem vínculo, 1 com destino único, -1 para vínculo ambíguo/inválido. */
+static int encontrar_destino_sigla(const SemanticMemory *sm,
+                                   const char *sigla, char *destino,
+                                   size_t destino_size)
+{
+    unsigned int i = 0;
+    int encontrado = 0;
+
+    if (sm == NULL || sigla == NULL || destino == NULL || destino_size == 0) {
+        return -1;
+    }
+    destino[0] = '\0';
+    for (i = 0; i < sm->count; i++) {
+        const Fact *fato = &sm->facts[i];
+
+        if (fato->confidence <= 0.0f ||
+            utf8_casecmp(fato->relation,
+                         SEMANTIC_RELATION_COUNTRY_ALIAS) != 0 ||
+            utf8_casecmp(fato->subject, sigla) != 0) {
+            continue;
+        }
+        if (fato->object[0] == '\0' ||
+            strlen(fato->object) >= destino_size) {
+            return -1;
+        }
+        if (encontrado) {
+            if (utf8_casecmp(destino, fato->object) != 0) {
+                return -1;
+            }
+        } else {
+            snprintf(destino, destino_size, "%s", fato->object);
+            encontrado = 1;
+        }
+    }
+    return encontrado;
+}
+
+/* Resolve somente o nome consultado ou um alias direto, único e cujo destino
+ * Country não seja, por sua vez, outro alias. Não promove o tipo do alias. */
+static int resolver_pais_capital(const SemanticMemory *sm,
+                                 const char *consultado, char *canonico,
+                                 size_t canonico_size, int *usou_alias)
+{
+    char destino[64];
+    char destino_encadeado[64];
+    int estado_alias = 0;
+
+    if (usou_alias != NULL) {
+        *usou_alias = 0;
+    }
+    if (sm == NULL || consultado == NULL || consultado[0] == '\0' ||
+        canonico == NULL || canonico_size == 0 ||
+        entidade_tem_tipo_explicito_nao_pais(sm, consultado)) {
+        return 0;
+    }
+    estado_alias = encontrar_destino_sigla(sm, consultado, destino,
+                                           sizeof destino);
+    if (estado_alias == 0) {
+        if (semmem_entity_type(sm, consultado) != SEMANTIC_ENTITY_COUNTRY ||
+            strlen(consultado) >= canonico_size) {
+            return 0;
+        }
+        snprintf(canonico, canonico_size, "%s", consultado);
+        return 1;
+    }
+    if (estado_alias != 1 || utf8_casecmp(destino, consultado) == 0 ||
+        semmem_entity_type(sm, destino) != SEMANTIC_ENTITY_COUNTRY ||
+        entidade_tem_tipo_explicito_nao_pais(sm, destino) ||
+        encontrar_destino_sigla(sm, destino, destino_encadeado,
+                                sizeof destino_encadeado) != 0 ||
+        strlen(destino) >= canonico_size) {
+        return 0;
+    }
+    snprintf(canonico, canonico_size, "%s", destino);
+    if (usou_alias != NULL) {
+        *usou_alias = 1;
+    }
+    return 1;
+}
+
+static int token_igual_ignorando_acentos(const char *token,
+                                         const char *esperado)
+{
+    char sem_acentos[64];
+
+    if (token == NULL || esperado == NULL) {
+        return 0;
+    }
+    dobrar_acentos(sem_acentos, sizeof sem_acentos, token);
+    return strcmp(sem_acentos, esperado) == 0;
+}
+
+static int entidade_conhecida_para_capital(const SemanticMemory *sm,
+                                           const char *entidade)
+{
+    char destino[64];
+
+    if (sm == NULL || entidade == NULL || entidade[0] == '\0') {
+        return 0;
+    }
+    if (semmem_entity_type(sm, entidade) != SEMANTIC_ENTITY_UNKNOWN ||
+        entidade_tem_tipo_explicito_nao_pais(sm, entidade)) {
+        return 1;
+    }
+    return encontrar_destino_sigla(sm, entidade, destino, sizeof destino) != 0;
+}
+
+/* Identifica uma consulta quase igual a um template de capital. A gramática
+ * normal continua estrita; este caminho só impede que erros de acento,
+ * pontuação, prefixo/sufixo de entidade ou contexto maior que dois tokens
+ * escapem para uma resposta factual genérica. */
+static int pergunta_capital_modificada_com_entidade(Brain *brain,
+                                                    const char *input)
+{
+    char tokens[16][64];
+    int n_tokens = 0;
+    int indice_preposicao = 0;
+    int inicio_entidade = 0;
+    int i = 0;
+
+    if (brain == NULL || brain->semmem == NULL || input == NULL) {
+        return 0;
+    }
+    n_tokens = auto_tokenizar(input, tokens, 16);
+    if (n_tokens < 3) {
+        return 0;
+    }
+    if (token_igual_ignorando_acentos(tokens[0], "capital")) {
+        indice_preposicao = 1;
+        inicio_entidade = 2;
+    } else if (token_igual_ignorando_acentos(tokens[0], "qual")) {
+        if (n_tokens >= 6 &&
+            token_igual_ignorando_acentos(tokens[1], "e") &&
+            token_igual_ignorando_acentos(tokens[2], "a") &&
+            token_igual_ignorando_acentos(tokens[3], "capital")) {
+            indice_preposicao = 4;
+            inicio_entidade = 5;
+        } else if (n_tokens >= 5 &&
+                   token_igual_ignorando_acentos(tokens[1], "a") &&
+                   token_igual_ignorando_acentos(tokens[2], "capital")) {
+            indice_preposicao = 3;
+            inicio_entidade = 4;
+        } else if (n_tokens >= 4 &&
+                   token_igual_ignorando_acentos(tokens[1], "capital")) {
+            indice_preposicao = 2;
+            inicio_entidade = 3;
+        } else {
+            return 0;
+        }
+    } else {
+        return 0;
+    }
+    if (indice_preposicao >= n_tokens || inicio_entidade >= n_tokens) {
+        return 0;
+    }
+    if (!token_igual_ignorando_acentos(tokens[indice_preposicao], "de") &&
+        !token_igual_ignorando_acentos(tokens[indice_preposicao], "do") &&
+        !token_igual_ignorando_acentos(tokens[indice_preposicao], "da") &&
+        !token_igual_ignorando_acentos(tokens[indice_preposicao], "dos") &&
+        !token_igual_ignorando_acentos(tokens[indice_preposicao], "das")) {
+        return 0;
+    }
+    if (n_tokens - inicio_entidade > 2) {
+        return 1;
+    }
+
+    for (i = inicio_entidade; i < n_tokens; i++) {
+        int quantidade = 0;
+
+        for (quantidade = 1; quantidade <= 2 && i + quantidade <= n_tokens;
+             quantidade++) {
+            char entidade[64];
+            size_t usado = 0;
+            int j = 0;
+
+            entidade[0] = '\0';
+            for (j = i; j < i + quantidade; j++) {
+                size_t tamanho = strlen(tokens[j]);
+                size_t espaco = usado > 0 ? 1u : 0u;
+
+                if (usado + espaco + tamanho >= sizeof entidade) {
+                    usado = sizeof entidade;
+                    break;
+                }
+                if (espaco > 0) {
+                    entidade[usado++] = ' ';
+                }
+                memcpy(entidade + usado, tokens[j], tamanho);
+                usado += tamanho;
+            }
+            if (usado >= sizeof entidade) {
+                continue;
+            }
+            entidade[usado] = '\0';
+            if (entidade_conhecida_para_capital(brain->semmem, entidade)) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/* Localiza apenas respostas sustentadas por uma mesma frase aprendida no
+ * padrão "A capital de X é Y", com X explicitamente Country e Y City.
+ * Retorna 0 sem candidato, 1 para um candidato único e 2 para conflito. */
+static int buscar_capital_tipada(Brain *brain, const char *pais,
+                                 const char *alias,
+                                 const char **frase_capital)
+{
+    char candidato_canonico[64] = "";
+    char candidato_alias[64] = "";
+    const char *frase_canonica = NULL;
+    int alias_com_objeto_sem_tipo_city = 0;
+    unsigned int i = 0;
+
+    if (frase_capital != NULL) {
+        *frase_capital = NULL;
+    }
+    if (brain == NULL || brain->episodic == NULL || brain->semmem == NULL ||
+        pais == NULL || pais[0] == '\0' ||
+        semmem_entity_type(brain->semmem, pais) != SEMANTIC_ENTITY_COUNTRY) {
+        return 0;
+    }
+    for (i = 0; i < brain->episodic->count; i++) {
+        const Episode *episodio = &brain->episodic->episodes[i];
+        AutoFato fatos[2];
+        int n_fatos = 0;
+
+        if (strncmp(episodio->text, "Aprendeu: ", 10) != 0) {
+            continue;
+        }
+        n_fatos = auto_extrair_fatos(episodio->text + 10, fatos, 2);
+        if (n_fatos != 2 ||
+            utf8_casecmp(fatos[0].subject, "capital") != 0 ||
+            utf8_casecmp(fatos[0].relation, "é") != 0 ||
+            utf8_casecmp(fatos[1].subject, "capital") != 0 ||
+            strcmp(fatos[1].relation, "de") != 0) {
+            continue;
+        }
+        if (utf8_casecmp(fatos[1].object, pais) == 0) {
+            if (semmem_entity_type(brain->semmem, fatos[0].object) !=
+                SEMANTIC_ENTITY_CITY) {
+                continue;
+            }
+            if (candidato_canonico[0] == '\0') {
+                snprintf(candidato_canonico, sizeof candidato_canonico, "%s",
+                         fatos[0].object);
+                frase_canonica = episodio->text + 10;
+            } else if (utf8_casecmp(candidato_canonico,
+                                    fatos[0].object) != 0) {
+                return 2;
+            }
+        } else if (alias != NULL && alias[0] != '\0' &&
+                   utf8_casecmp(fatos[1].object, alias) == 0) {
+            if (semmem_entity_type(brain->semmem, fatos[0].object) !=
+                SEMANTIC_ENTITY_CITY) {
+                alias_com_objeto_sem_tipo_city = 1;
+                continue;
+            }
+            if (candidato_alias[0] == '\0') {
+                snprintf(candidato_alias, sizeof candidato_alias, "%s",
+                         fatos[0].object);
+            } else if (utf8_casecmp(candidato_alias, fatos[0].object) != 0) {
+                return 2;
+            }
+        }
+    }
+    if (candidato_canonico[0] == '\0' || alias_com_objeto_sem_tipo_city) {
+        return 0;
+    }
+    if (candidato_alias[0] != '\0' &&
+        utf8_casecmp(candidato_canonico, candidato_alias) != 0) {
+        return 2;
+    }
+    if (frase_capital != NULL) {
+        *frase_capital = frase_canonica;
+    }
+    return 1;
+}
+
+static int responder_capital_tipada(Brain *brain, const char *input,
+                                    char *out, size_t out_size,
+                                    int *sabia)
+{
+    const char *frase_capital = NULL;
+    char pais[64];
+    char pais_canonico[64];
+    int usou_alias = 0;
+    int resultado = 0;
+
+    if (out == NULL || out_size == 0) {
+        return 0;
+    }
+    if (!extrair_pais_pergunta_capital(brain, input, pais, sizeof pais)) {
+        if (!pergunta_capital_modificada_com_entidade(brain, input)) {
+            return 0;
+        }
+        snprintf(out, out_size,
+                 "Não sei responder isso ainda, Senhor: a consulta de capital "
+                 "precisa usar o nome exato do país ou alias e um único '?' "
+                 "final.");
+        if (sabia != NULL) {
+            *sabia = 0;
+        }
+        return 1;
+    }
+    if (brain == NULL || brain->semmem == NULL ||
+        !resolver_pais_capital(brain->semmem, pais, pais_canonico,
+                               sizeof pais_canonico, &usou_alias)) {
+        snprintf(out, out_size,
+                 "Não sei responder isso ainda, Senhor: não há uma declaração "
+                 "explícita de que o termo consultado seja um país.");
+        if (sabia != NULL) {
+            *sabia = 0;
+        }
+        return 1;
+    }
+    resultado = buscar_capital_tipada(brain, pais_canonico,
+                                      usou_alias ? pais : NULL,
+                                      &frase_capital);
+    if (resultado == 0) {
+        snprintf(out, out_size,
+                 "Não sei responder isso ainda, Senhor: falta um fato de "
+                 "capital com uma cidade explicitamente tipada.");
+        if (sabia != NULL) {
+            *sabia = 0;
+        }
+        return 1;
+    }
+    if (resultado == 2) {
+        snprintf(out, out_size,
+                 "Encontrei mais de uma cidade explicitamente associada a essa "
+                 "capital; não vou escolher uma sem evidência adicional, Senhor.");
+    } else {
+        size_t tamanho = strlen(frase_capital);
+        const char *pontuacao =
+            tamanho > 0 && strchr(".!?", frase_capital[tamanho - 1]) != NULL
+                ? ""
+                : ".";
+
+        snprintf(out, out_size, "%s%s", frase_capital, pontuacao);
+    }
+    if (sabia != NULL) {
+        *sabia = resultado == 1;
+    }
+    return 1;
+}
+
+static void montar_fatos_para_raciocinio(Brain *brain, char *fatos,
+                                         size_t fatos_tamanho)
+{
+    unsigned int i = 0;
+
+    if (fatos == NULL || fatos_tamanho == 0) {
+        return;
+    }
+    fatos[0] = '\0';
+    if (brain == NULL || brain->semmem == NULL) {
+        return;
+    }
+    for (i = 0; i < brain->semmem->count; i++) {
+        const Fact *fato = &brain->semmem->facts[i];
+        char pedaco[192];
+        size_t usado = strlen(fatos);
+
+        snprintf(pedaco, sizeof pedaco, "%s %s %s. ", fato->subject,
+                 fato->relation, fato->object);
+        if (usado + strlen(pedaco) + 1 < fatos_tamanho) {
+            strcat(fatos, pedaco);
+        }
+    }
+}
+
+int dialogue_reasoning_respond(Brain *brain, const char *input, char *out,
+                               size_t out_size)
+{
+    char fatos[2048];
+    char conclusao[1024];
+    AutoFato consultas[2];
+    float confianca = 0.0f;
+    unsigned int profundidade = 0;
+    int n_consultas = 0;
+    int sabe = 0;
+    int resultado = 0;
+    int i = 0;
+
+    if (out != NULL && out_size > 0) {
+        out[0] = '\0';
+    }
+    if (brain == NULL || input == NULL || out == NULL || out_size == 0) {
+        return 0;
+    }
+
+    pthread_mutex_lock(&brain->lock);
+    /* Perguntas de capital devem usar o mesmo tipo, alias, evidência e regra
+     * conservadora para múltiplos candidatos do caminho de diálogo. */
+    if (responder_capital_tipada(brain, input, out, out_size, &sabe)) {
+        resultado = sabe;
+        goto fim;
+    }
+
+    n_consultas = auto_extrair_fatos(input, consultas, 2);
+    for (i = 0; i < n_consultas; i++) {
+        if (strcmp(consultas[i].subject, "qual") == 0 ||
+            strcmp(consultas[i].subject, "que") == 0 ||
+            strcmp(consultas[i].subject, "quem") == 0) {
+            continue;
+        }
+        if (!semmem_entails(brain->semmem, consultas[i].subject,
+                            consultas[i].relation, consultas[i].object,
+                            &confianca, &profundidade)) {
+            snprintf(out, out_size,
+                     "Ainda não tenho evidência suficiente para concluir "
+                     "isso, Senhor.");
+            goto fim;
+        }
+        snprintf(out, out_size,
+                 "Senhor, posso concluir que %s %s %s (confiança %.0f%%, "
+                 "%u elo%s).",
+                 consultas[i].subject, consultas[i].relation,
+                 consultas[i].object, (double)(confianca * 100.0f),
+                 profundidade, profundidade == 1 ? "" : "s");
+        resultado = 1;
+        goto fim;
+    }
+
+    montar_fatos_para_raciocinio(brain, fatos, sizeof fatos);
+    if (!reasoning_solve(input, fatos, conclusao, (int)sizeof conclusao,
+                         &confianca, &sabe) || !sabe) {
+        snprintf(out, out_size,
+                 "Não sei responder isso ainda, Senhor.");
+        goto fim;
+    }
+    snprintf(out, out_size,
+             "Senhor, com base no que sei (confiança %.0f%%): %s",
+             (double)(confianca * 100.0f), conclusao);
+    resultado = 1;
+
+fim:
+    pthread_mutex_unlock(&brain->lock);
+    return resultado;
+}
+
 /* Processa uma entrada do usuario e escreve a resposta em out.
  * Devolve 1 se respondeu, 0 se nao soube responder. */
 int dialogue_respond(Brain *brain, const char *input, char *out,
@@ -700,6 +1370,9 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
     if (brain == NULL || input == NULL || out == NULL || out_size == 0) {
         return 0;
     }
+    /* A resposta le memórias e o preditor e também acrescenta episódios.
+     * Compartilha o lock global com aprendizado, ticks e checkpoints. */
+    pthread_mutex_lock(&brain->lock);
     out[0] = '\0';
     rascunho[0] = '\0';
     contexto[0] = '\0';
@@ -729,7 +1402,17 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
         sabia = 1;
         confianca = 0.9f;
         snprintf(contexto, sizeof contexto, "%s", rascunho);
+    } else if (responder_capital_tipada(brain, entrada, rascunho,
+                                        sizeof rascunho, &sabia)) {
+        confianca = sabia ? 0.9f : 0.2f;
+        snprintf(contexto, sizeof contexto, "%s", rascunho);
     } else {
+        int resultado_fato = responder_consulta_fato(
+            brain, entrada, rascunho, sizeof rascunho, &confianca);
+        if (resultado_fato != 0) {
+            sabia = resultado_fato > 0;
+            snprintf(contexto, sizeof contexto, "%s", rascunho);
+        } else {
         /* (3) AUTORREGRESSIVO PRIMEIRO: a resposta e GERADA palavra
          * por palavra com o preditor (trigrama com backoff), usando
          * as palavras da pergunta como contexto. A melhor lembranca
@@ -746,10 +1429,9 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
 
         tem_guia = buscar_melhor_resposta(brain, entrada, guia,
                                           sizeof guia);
-        /* Preditor vazio (ex.: cerebro carregado de um checkpoint,
-         * que nao salva os bigramas/trigramas): reconstrói os
-         * pares dos episodios antes de gerar. So aqui, nunca na
-         * carga — ver checkpoint.h. */
+        /* Fallback para preditor vazio. A carga de checkpoint ja
+         * reconstrói os pares a partir dos episodios; aqui cobre um
+         * cerebro novo ou um estado esvaziado por outro caminho. */
         if (brain->autoreg != NULL &&
             autoreg_pair_count(brain->autoreg) == 0) {
             checkpoint_reconstruir_bigramas(brain);
@@ -764,6 +1446,7 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
         }
         confianca = sabia ? (gerou ? 0.5f : 0.8f) : 0.2f;
         snprintf(contexto, sizeof contexto, "%s", rascunho);
+        }
     }
 
     /* (4) Pensamento interno, com a melhor lembranca como contexto. */
@@ -790,15 +1473,13 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
     }
     snprintf(out, out_size, "%s", rascunho);
 
-    /* (7) Registra a interacao como episodio e submete a experiencia
-     * ao motor de aprendizado (feedback da conversa). */
+    /* (7) Registra a interacao como episodio e como evento neutro no log.
+     * A entrada, por si so, nao e confirmacao nem recompensa do usuario. */
     snprintf(episodio, sizeof episodio,
              "Usuário: %.200s | Resposta: %.200s", input, rascunho);
     episodic_add(brain->episodic, episodio, brain->tick, 0.5f);
-    experience_add(brain->experiences, input, EXP_FEEDBACK, 0.5f,
+    experience_add(brain->experiences, input, EXP_INTERACTION, 0.0f,
                    brain->tick);
-    learning_submit_experience(brain->learning, input, EXP_FEEDBACK, 0.5f,
-                               brain->tick);
 
     /* (8) Curiosidade funcional: se nao soube responder uma pergunta,
      * registra a pergunta como lacuna de conhecimento (com uma
@@ -812,5 +1493,6 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
     metabolism_set_state(brain->metabolism, MET_REST);
     metabolism_recover(brain->metabolism, 0.1f);
     brain->cognitive_state.verbal_thought_active = 1;
+    pthread_mutex_unlock(&brain->lock);
     return sabia;
 }

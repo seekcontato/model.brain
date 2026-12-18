@@ -3,6 +3,7 @@
  * episodios importantes para fatos semanticos. Um episodio vira
  * fato quando tem a forma "sujeito e objeto" (contem " e "). */
 #include "memory/consolidation.h"
+#include "language/text_polarity.h"
 
 #include <string.h>
 
@@ -97,6 +98,9 @@ unsigned int consolidation_run(DistributedMemory *dm, EpisodicMemory *em,
 
             if (em->episodes[i].importance <
                 CONSOLIDATE_MIN_IMPORTANCE) {
+                continue;
+            }
+            if (language_text_has_negation_marker(texto)) {
                 continue;
             }
             meio = strstr(texto, " \xC3\xA9 ");

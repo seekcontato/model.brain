@@ -11,6 +11,8 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <assert.h>
+#include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -117,9 +119,61 @@ static void dormir_ms(long ms)
     nanosleep(&ts, NULL);
 }
 
+typedef struct {
+    LearningEngine *engine;
+    pthread_mutex_t lock;
+    pthread_cond_t ready;
+    int started;
+    int finished;
+    int accepted;
+} SubmissionAttempt;
+
+static void *submeter_em_thread(void *argument)
+{
+    SubmissionAttempt *attempt = argument;
+
+    pthread_mutex_lock(&attempt->lock);
+    attempt->started = 1;
+    pthread_cond_signal(&attempt->ready);
+    pthread_mutex_unlock(&attempt->lock);
+
+    attempt->accepted = learning_submit_experience(
+        attempt->engine, "fila neutra", EXP_INTERACTION, 1.0f, 20);
+
+    pthread_mutex_lock(&attempt->lock);
+    attempt->finished = 1;
+    pthread_cond_signal(&attempt->ready);
+    pthread_mutex_unlock(&attempt->lock);
+    return NULL;
+}
+
 static int contem(const char *texto, const char *trecho)
 {
     return strstr(texto, trecho) != NULL;
+}
+
+static unsigned long neuronio_do_token(const LearningEngine *le,
+                                       const char *token)
+{
+    unsigned int i;
+
+    for (i = 0; i < le->binding_count; i++) {
+        if (strcmp(le->bindings[i].token, token) == 0) {
+            return le->bindings[i].neuron_id;
+        }
+    }
+    return 0;
+}
+
+static int negar_crescimento(void *context, unsigned int novos_neuronios,
+                             unsigned int novas_sinapses,
+                             unsigned int novos_bindings)
+{
+    (void)context;
+    (void)novos_neuronios;
+    (void)novas_sinapses;
+    (void)novos_bindings;
+    return 0;
 }
 
 /* ------------------------------- main ------------------------------- */
@@ -133,11 +187,17 @@ int main(void)
         unsigned long n1 = adicionar_neuronio(net, 0.9f, 0.8f);
         unsigned long n2 = adicionar_neuronio(net, 0.9f, 0.8f);
         unsigned long n3 = adicionar_neuronio(net, 0.0f, 0.2f);
+        unsigned long n4 = adicionar_neuronio(net, 0.9f, 0.8f);
         float forca_antes;
         float forca_depois;
+        float peso_negativo_antes;
+        float forca_inativa_antes;
+        float peso_inativo_antes;
+        unsigned int ativacoes_inativas_antes;
 
         adicionar_sinapse(net, n1, n2, 0.5f);
         adicionar_sinapse(net, n1, n3, 0.5f);
+        adicionar_sinapse(net, n1, n4, -0.5f);
         forca_antes = net->synapses[0].strength;
         plasticity_hebbian(net, n1, n2, 0.2f);
         CHECK(net->synapses[0].strength > forca_antes);
@@ -148,6 +208,29 @@ int main(void)
         plasticity_apply(net, 0.1f);
         CHECK(net->synapses[0].strength > forca_antes);
         CHECK(net->synapses[1].strength < forca_depois);
+
+        /* Recompensa negativa enfraquece pares coativos, sem aumentar
+         * o módulo do peso nem reforçar pares inativos. */
+        forca_antes = net->synapses[0].strength;
+        peso_negativo_antes = net->synapses[2].weight;
+        forca_inativa_antes = net->synapses[1].strength;
+        peso_inativo_antes = net->synapses[1].weight;
+        ativacoes_inativas_antes = net->synapses[1].activations;
+        plasticity_apply(net, -0.1f);
+        CHECK(net->synapses[0].strength < forca_antes);
+        CHECK(net->synapses[0].weight >= 0.0f);
+        CHECK(net->synapses[2].weight > peso_negativo_antes);
+        CHECK(net->synapses[2].weight <= 0.0f);
+        CHECK(net->synapses[1].strength == forca_inativa_antes);
+        CHECK(net->synapses[1].weight == peso_inativo_antes);
+        CHECK(net->synapses[1].activations == ativacoes_inativas_antes);
+
+        /* Taxa zero é no-op inclusive para o contador de ativações. */
+        ativacoes_inativas_antes = net->synapses[0].activations;
+        forca_antes = net->synapses[0].strength;
+        plasticity_apply(net, 0.0f);
+        CHECK(net->synapses[0].strength == forca_antes);
+        CHECK(net->synapses[0].activations == ativacoes_inativas_antes);
         destruir_rede(net);
     }
 
@@ -212,11 +295,27 @@ int main(void)
         NeuralNetwork *net = montar_rede(8);
         unsigned long n1 = adicionar_neuronio(net, 0.9f, 0.8f);
         unsigned long n2 = adicionar_neuronio(net, 0.9f, 0.8f);
+        unsigned long n3 = adicionar_neuronio(net, 0.0f, 0.2f);
+        unsigned long id_o;
+        unsigned long id_cachorro;
+        unsigned long id_gato;
+        unsigned long id_peixe;
         LearningEngine *le;
         unsigned int aplicadas;
-        float forca_antes;
+        float generic_strength_antes;
+        float generic_weight_antes;
+        unsigned int neurons_antes;
+        unsigned int synapses_antes;
+        unsigned int bindings_antes;
+        char utf8_invalido[] = {'n', 'o', 'v', 'o', ' ', (char)0xFF, '\0'};
+        char token_longo[129];
+        char experiencia_longa[300];
+        Synapse *aresta;
 
         adicionar_sinapse(net, n1, n2, 0.5f);
+        adicionar_sinapse(net, n1, n3, 0.5f);
+        generic_strength_antes = net->synapses[0].strength;
+        generic_weight_antes = net->synapses[0].weight;
         le = learning_engine_create(net);
         CHECK(le != NULL);
         CHECK(learning_submit_experience(le, "o cachorro corre", EXP_FACT,
@@ -227,13 +326,101 @@ int main(void)
                                          -0.5f, 3) == 1);
         CHECK(experience_count(le->pending) == 3);
         CHECK(experience_feedback_count(le->pending) == 1);
-        forca_antes = net->synapses[0].strength;
         aplicadas = learning_apply_pending(le);
         CHECK(aplicadas == 3);
         CHECK(learning_learned_count(le) == 3);
         CHECK(experience_count(le->pending) == 0);
-        /* Fatos com recompensa positiva fortaleceram a sinapse ativa. */
-        CHECK(net->synapses[0].strength > forca_antes);
+        /* Tokens distintos têm neurônios distintos; o artigo compartilhado
+         * conserva um único vínculo explícito nas duas experiências. */
+        id_o = neuronio_do_token(le, "o");
+        id_cachorro = neuronio_do_token(le, "cachorro");
+        id_gato = neuronio_do_token(le, "gato");
+        id_peixe = neuronio_do_token(le, "peixe");
+        CHECK(le->binding_count == 7);
+        CHECK(id_o != 0 && id_cachorro != 0 && id_gato != 0 && id_peixe != 0);
+        CHECK(id_o != id_cachorro && id_cachorro != id_gato &&
+              id_gato != id_peixe && id_cachorro != id_peixe);
+        aresta = network_find_synapse(net, id_o, id_cachorro);
+        CHECK(aresta != NULL && aresta->strength > 0.549f);
+        /* A experiência negativa posterior não altera a aresta exclusiva de
+         * "o cachorro corre" nem conexões genéricas sem vínculo lexical. */
+        aresta = network_find_synapse(net, id_cachorro,
+                                      neuronio_do_token(le, "corre"));
+        CHECK(aresta != NULL && aresta->strength > 0.549f);
+        CHECK(net->synapses[0].strength == generic_strength_antes);
+        CHECK(net->synapses[0].weight == generic_weight_antes);
+        CHECK(net->synapses[1].strength == 0.5f);
+        aresta = network_find_synapse(net, id_o, id_peixe);
+        CHECK(aresta != NULL && aresta->strength < 0.5f);
+        CHECK(network_find_synapse(net, neuronio_do_token(le, "corre"),
+                                   id_gato) == NULL);
+
+        /* Hipóteses, previsões, interações e recompensa zero são neutras. */
+        generic_strength_antes = net->synapses[0].strength;
+        CHECK(learning_submit_experience(le, "fato sem recompensa", EXP_FACT,
+                                         0.0f, 6) == 1);
+        CHECK(learning_submit_experience(le, "hipótese", EXP_HYPOTHESIS,
+                                         1.0f, 7) == 1);
+        CHECK(learning_submit_experience(le, "previsão", EXP_PREDICTION,
+                                         1.0f, 8) == 1);
+        CHECK(learning_submit_experience(le, "interação", EXP_INTERACTION,
+                                         1.0f, 9) == 1);
+        CHECK(learning_apply_pending(le) == 0);
+        CHECK(learning_learned_count(le) == 3);
+        CHECK(net->synapses[0].strength == generic_strength_antes);
+
+        /* Um next_neuron_id obsoleto não pode reutilizar IDs existentes. */
+        {
+            unsigned long max_id = 0;
+            unsigned int i;
+
+            for (i = 0; i < net->neuron_count; i++) {
+                if (net->neurons[i].id > max_id) {
+                    max_id = net->neurons[i].id;
+                }
+            }
+            net->next_neuron_id = 1;
+            CHECK(learning_submit_experience(le, "coelho salta", EXP_FACT,
+                                             1.0f, 14) == 1);
+            CHECK(learning_apply_pending(le) == 1);
+            id_cachorro = neuronio_do_token(le, "coelho");
+            id_gato = neuronio_do_token(le, "salta");
+            CHECK(id_cachorro > max_id && id_gato > max_id);
+            CHECK(id_cachorro != id_gato);
+            CHECK(learning_bindings_validate(net, le->bindings,
+                                             le->binding_count) == 1);
+        }
+
+        /* UTF-8 inválido, token acima do limite e texto acima do buffer não
+         * são normalizados, truncados nem parcialmente associados. */
+        neurons_antes = net->neuron_count;
+        synapses_antes = net->synapse_count;
+        bindings_antes = le->binding_count;
+        CHECK(learning_submit_experience(le, utf8_invalido, EXP_FACT,
+                                         1.0f, 10) == 1);
+        CHECK(learning_apply_pending(le) == 0);
+        memset(token_longo, 'x', sizeof token_longo - 1u);
+        token_longo[sizeof token_longo - 1u] = '\0';
+        CHECK(learning_submit_experience(le, token_longo, EXP_FACT,
+                                         1.0f, 11) == 1);
+        CHECK(learning_apply_pending(le) == 0);
+        memset(experiencia_longa, 'x', sizeof experiencia_longa - 1u);
+        experiencia_longa[sizeof experiencia_longa - 1u] = '\0';
+        CHECK(learning_submit_experience(le, experiencia_longa, EXP_FACT,
+                                         1.0f, 12) == 0);
+        CHECK(net->neuron_count == neurons_antes);
+        CHECK(net->synapse_count == synapses_antes);
+        CHECK(le->binding_count == bindings_antes);
+
+        /* O callback de limites recusa crescimento sem deixar estado parcial. */
+        learning_engine_set_growth_guard(le, negar_crescimento, NULL);
+        CHECK(learning_submit_experience(le, "novo token", EXP_FACT,
+                                         1.0f, 13) == 1);
+        CHECK(learning_apply_pending(le) == 0);
+        CHECK(net->neuron_count == neurons_antes);
+        CHECK(net->synapse_count == synapses_antes);
+        CHECK(le->binding_count == bindings_antes);
+        learning_engine_set_growth_guard(le, NULL, NULL);
 
         /* Thread em 2o plano: envia, espera, para e confere. */
         CHECK(learning_engine_start(le) == 1);
@@ -243,8 +430,40 @@ int main(void)
                                          1.0f, 5) == 1);
         dormir_ms(200);
         learning_engine_stop(le);
-        CHECK(learning_learned_count(le) == 5);
+        CHECK(learning_learned_count(le) == 6);
         CHECK(experience_count(le->pending) == 0);
+
+        /* Salvamento/ aprendizado seguram a barreira; submissão direta não
+         * pode entrar depois da drenagem e ficar fora do checkpoint. */
+        {
+            SubmissionAttempt attempt;
+            pthread_t thread;
+
+            memset(&attempt, 0, sizeof attempt);
+            attempt.engine = le;
+            CHECK(pthread_mutex_init(&attempt.lock, NULL) == 0);
+            CHECK(pthread_cond_init(&attempt.ready, NULL) == 0);
+            learning_engine_transaction_begin(le);
+            CHECK(pthread_create(&thread, NULL, submeter_em_thread,
+                                 &attempt) == 0);
+            pthread_mutex_lock(&attempt.lock);
+            while (!attempt.started) {
+                pthread_cond_wait(&attempt.ready, &attempt.lock);
+            }
+            pthread_mutex_unlock(&attempt.lock);
+            dormir_ms(50);
+            pthread_mutex_lock(&attempt.lock);
+            CHECK(attempt.finished == 0);
+            pthread_mutex_unlock(&attempt.lock);
+            learning_engine_transaction_end(le);
+            CHECK(pthread_join(thread, NULL) == 0);
+            CHECK(attempt.finished == 1 && attempt.accepted == 1);
+            CHECK(experience_count(le->pending) == 1);
+            CHECK(learning_apply_pending(le) == 0);
+            CHECK(experience_count(le->pending) == 0);
+            pthread_cond_destroy(&attempt.ready);
+            pthread_mutex_destroy(&attempt.lock);
+        }
         learning_engine_destroy(le);
         destruir_rede(net);
     }
@@ -369,15 +588,17 @@ int main(void)
     SECAO("raciocinio com incerteza");
     {
         char conclusao[512];
+        char fatos_longos[1024];
         float confianca = 0.0f;
         int sabe = -1;
         int ok;
+        int i;
         const char *hipoteses[] = {"o gato dorme", "o carro voa"};
         const char *partes[8];
         char partes_buf[4][128];
         int n_partes;
 
-        ok = reasoning_solve("o que o cachorro faz?",
+        ok = reasoning_solve("onde o cachorro corre no parque?",
                              "o cachorro corre no parque",
                              conclusao, (int)sizeof conclusao,
                              &confianca, &sabe);
@@ -399,13 +620,67 @@ int main(void)
         CHECK(sabe == 0);
         CHECK(conclusao[0] == '\0');
 
+        /* Um sujeito compartilhado sem o predicado pedido não basta. */
+        confianca = 1.0f;
+        sabe = 1;
+        ok = reasoning_solve("o que o cachorro faz?",
+                             "o cachorro é um animal",
+                             conclusao, (int)sizeof conclusao,
+                             &confianca, &sabe);
+        CHECK(ok == 0);
+        CHECK(sabe == 0);
+        CHECK(confianca == 0.0f);
+        CHECK(conclusao[0] == '\0');
+
+        /* Prefixos de palavra não são prova: carro != carroceria. */
+        ok = reasoning_solve("o carro avança até a estação",
+                             "a carroceria foi reparada",
+                             conclusao, (int)sizeof conclusao,
+                             &confianca, &sabe);
+        CHECK(ok == 0);
+        CHECK(sabe == 0);
+        CHECK(conclusao[0] == '\0');
+
+        /* Evidencia extensa nao perde fatos apos os primeiros 64 tokens. */
+        fatos_longos[0] = '\0';
+        for (i = 0; i < 70; i++) {
+            size_t usados = strlen(fatos_longos);
+            snprintf(fatos_longos + usados, sizeof fatos_longos - usados,
+                     "ruido ");
+        }
+        {
+            size_t usados = strlen(fatos_longos);
+            snprintf(fatos_longos + usados, sizeof fatos_longos - usados,
+                     "cachorro corre no parque");
+        }
+        ok = reasoning_solve("onde o cachorro corre no parque?", fatos_longos,
+                             conclusao, (int)sizeof conclusao,
+                             &confianca, &sabe);
+        CHECK(ok == 1);
+        CHECK(sabe == 1);
+
         /* Avaliacao de hipoteses: maior sobreposicao com a evidencia. */
         {
             float conf_hip = 0.0f;
+            const char *hipoteses_parciais[] = {
+                "carro voa", "trem nada"
+            };
             int melhor = reasoning_evaluate_hypotheses(
                 hipoteses, 2, "o gato dorme no sofa", &conf_hip);
             CHECK(melhor == 0);
             CHECK(conf_hip > 0.0f);
+
+            /* Correspondências apenas por prefixo não selecionam hipótese. */
+            melhor = reasoning_evaluate_hypotheses(
+                hipoteses_parciais, 2, "a carroceria voada", &conf_hip);
+            CHECK(melhor == -1);
+            CHECK(conf_hip == 0.0f);
+
+            /* Sem evidência, não escolhe arbitrariamente o primeiro item. */
+            melhor = reasoning_evaluate_hypotheses(
+                hipoteses, 2, "", &conf_hip);
+            CHECK(melhor == -1);
+            CHECK(conf_hip == 0.0f);
         }
         /* Divisao de problema. */
         n_partes = reasoning_split_problem("estudar e praticar, revisar",
@@ -576,6 +851,8 @@ int main(void)
         CHECK(experience_add(log, "fato um", EXP_FACT, 1.0f, 1) == 1);
         CHECK(experience_add(log, "feedback bom", EXP_FEEDBACK, 0.8f, 2) == 1);
         CHECK(experience_add(log, "hipotese", EXP_HYPOTHESIS, 0.0f, 3) == 1);
+        CHECK(experience_add(log, "recompensa inválida", EXP_FEEDBACK,
+                             NAN, 4) == 0);
         CHECK(experience_count(log) == 3);
         CHECK(experience_feedback_count(log) == 1);
         experience_log_destroy(log);

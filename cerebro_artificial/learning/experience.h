@@ -8,6 +8,7 @@
 #define EXP_HYPOTHESIS 1
 #define EXP_PREDICTION 2
 #define EXP_FEEDBACK 3
+#define EXP_INTERACTION 4
 
 typedef struct {
     char text[256];

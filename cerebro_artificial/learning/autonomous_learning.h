@@ -4,7 +4,8 @@
  *   - le arquivos .txt frase por frase (separa por ponto final,
  *     exclamacao, interrogacao ou quebra de linha) e aprende de cada
  *     frase: palavras novas no lexico (via brain_learn_text, que usa
- *     o Alfabeto Breg), fatos "X e Y" / "X sao Y" / "X de Y" na
+ *     Alfabeto Breg), fatos "X e Y" / "X sao Y" / "X de Y",
+ *     "X faz parte de Y" e a declaração estrita "X é sigla de Y" na
  *     memoria semantica, episodios do texto e associacoes entre
  *     conceitos que aparecem juntos na mesma frase;
  *   - modo --auto: percorre todos os .txt de uma pasta e salva um
@@ -23,6 +24,7 @@
 #define CEREBRO_AUTONOMOUS_LEARNING_H
 
 #include "core/brain.h"
+#include "memory/semantic_memory.h"
 
 /* Frases validas por lote entre brain_ticks durante a leitura. */
 #define AUTO_LOTE_FRASES 50
@@ -42,21 +44,36 @@ typedef struct {
     char motivo_limite[128];
 } AutoLearnStats;
 
-/* Fato extraido de uma frase (sujeito/relacao/objeto em minusculas).
- * Relacao e "é", "são" ou "de". */
+/* Fato extraido de uma frase (sujeito/relacao/objeto em minusculas), com tipo
+ * explícito do sujeito quando houver uma declaração exata reconhecida. */
 typedef struct {
     char subject[64];
     char relation[32];
     char object[64];
+    SemanticEntityType subject_type;
 } AutoFato;
 
 /* Extrai ate max_fatos fatos de uma frase ("X é Y" / "X são Y" /
- * "X de Y"). So registra o que esta escrito. Devolve a quantidade. */
+ * "X de Y" / "X faz parte de Y" / "X é sigla de Y"). A forma de sigla
+ * exige um token no alias, 1–2 no destino, é direcional e tem tipo Unknown.
+ * So registra o que esta escrito;
+ * frases com marcador lexical conhecido de negação retornam zero, pois
+ * AutoFato não representa polaridade. Devolve a quantidade. */
 int auto_extrair_fatos(const char *frase, AutoFato *fatos, int max_fatos);
+
+/* Verifica lacunas a partir do conjunto de fatos da mesma frase, incluindo
+ * associação tipada entre contexto e candidato. */
+int auto_check_gaps_for_facts(Brain *brain, const AutoFato *fatos,
+                              int n_fatos);
 
 /* Divide a frase em palavras minusculas (ate max_tokens).
  * Devolve a quantidade. */
 int auto_tokenizar(const char *frase, char tokens[][64], int max_tokens);
+
+/* 1 se a frase contem um marcador lexical conhecido de negacao; nesses
+ * casos, extração afirmativa e resolução automática de lacunas são
+ * ignoradas conservadoramente. Não interpreta escopo. */
+int auto_frase_contem_negacao(const char *frase);
 
 /* 1 se a palavra tem conteudo para associacao (nao e stopword). */
 int auto_eh_palavra_conteudo(const char *palavra);
@@ -126,5 +143,21 @@ void auto_listar_lacunas(const Brain *brain);
 /* 1 se os limites de seguranca permitem continuar aprendendo.
  * Se nao, escreve o motivo em motivo (quando nao NULL). */
 int auto_limites_ok(const Brain *brain, char *motivo, size_t motivo_tamanho);
+
+/* Verifica antes da alocacao um crescimento da rede adaptativa e dos
+ * bindings lexicais, somando os recursos de todas as regioes. A API publica
+ * sincroniza a leitura com brain->lock. */
+int auto_limites_crescimento_ok(const Brain *brain,
+                                unsigned int novos_neuronios,
+                                unsigned int novas_sinapses,
+                                unsigned int novos_bindings,
+                                char *motivo, size_t motivo_tamanho);
+
+/* Variante interna: usar somente quando brain->lock ja estiver retido. */
+int auto_limites_crescimento_ok_locked(const Brain *brain,
+                                      unsigned int novos_neuronios,
+                                      unsigned int novas_sinapses,
+                                      unsigned int novos_bindings,
+                                      char *motivo, size_t motivo_tamanho);
 
 #endif

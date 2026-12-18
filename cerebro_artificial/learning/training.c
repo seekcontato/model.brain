@@ -236,16 +236,19 @@ static int treino_fatos_da_frase(TreinoCtx *ctx, const char *frase,
                                             fatos[i].object);
         if (conf < 0.0f) {
             /* Fato novo: entra fraco (primeira vista). */
-            if (semmem_add_fact(brain->semmem, fatos[i].subject,
-                                fatos[i].relation, fatos[i].object,
-                                TREINO_CONFIANCA_INICIAL)) {
+            if (semmem_add_fact_typed(
+                    brain->semmem, fatos[i].subject, fatos[i].relation,
+                    fatos[i].object, TREINO_CONFIANCA_INICIAL,
+                    fatos[i].subject_type)) {
                 if (primeira_vez) {
                     if (strcmp(fatos[i].relation, "são") == 0) {
                         semnet_add_relation(brain->semnet,
                                             fatos[i].subject,
                                             fatos[i].object, REL_IS_A,
                                             TREINO_CONFIANCA_INICIAL);
-                    } else if (strcmp(fatos[i].relation, "de") == 0) {
+                    } else if (strcmp(fatos[i].relation, "de") == 0 ||
+                               strcmp(fatos[i].relation,
+                                      "faz parte de") == 0) {
                         semnet_add_relation(brain->semnet,
                                             fatos[i].subject,
                                             fatos[i].object, REL_PART_OF,
@@ -253,11 +256,17 @@ static int treino_fatos_da_frase(TreinoCtx *ctx, const char *frase,
                     }
                 }
             }
+        } else if (fatos[i].subject_type != SEMANTIC_ENTITY_UNKNOWN) {
+            /* Uma declaração explícita pode tipar um fato já existente. */
+            semmem_add_fact_typed(brain->semmem, fatos[i].subject,
+                                  fatos[i].relation, fatos[i].object, conf,
+                                  fatos[i].subject_type);
         }
         registrar_repeticao(ctx, &fatos[i]);
-        /* Curiosidade: o fato pode responder uma lacuna aberta. */
-        gaps_check_fact(brain->gaps, fatos[i].subject, fatos[i].relation,
-                        fatos[i].object, brain->intentions);
+    }
+    /* Curiosidade: usa fatos correlacionados da mesma frase. */
+    if (!auto_frase_contem_negacao(frase) && strchr(frase, '?') == NULL) {
+        (void)auto_check_gaps_for_facts(brain, fatos, n_fatos);
     }
     return n_fatos;
 }
@@ -608,7 +617,8 @@ static int treino_carregar_estado(TreinoCtx *ctx, const char *caminho)
 {
     TrainStats *st = ctx->stats;
     FILE *f = NULL;
-    char linha[1024];
+    char linha[2048];
+    int arquivo_invalido = 0;
 
     train_stats_init(st);
     f = fopen(caminho, "r");
@@ -627,7 +637,14 @@ static int treino_carregar_estado(TreinoCtx *ctx, const char *caminho)
             continue;
         }
         if (strncmp(linha, "arquivo=", 8) == 0) {
-            snprintf(ctx->arquivo, sizeof ctx->arquivo, "%s", linha + 8);
+            size_t tamanho = strlen(linha + 8);
+
+            if (tamanho >= sizeof ctx->arquivo) {
+                ctx->arquivo[0] = '\0';
+                arquivo_invalido = 1;
+            } else {
+                memcpy(ctx->arquivo, linha + 8, tamanho + 1);
+            }
             continue;
         }
         if (strncmp(linha, "motivo=", 7) == 0) {
@@ -749,7 +766,8 @@ static int treino_carregar_estado(TreinoCtx *ctx, const char *caminho)
         }
     }
     fclose(f);
-    if (ctx->arquivo[0] == '\0' || st->epocas_total == 0 ||
+    if (arquivo_invalido || ctx->arquivo[0] == '\0' ||
+        st->epocas_total == 0 ||
         st->frases_por_epoca == 0 || st->frases_por_etapa == 0 ||
         st->epoca_atual == 0) {
         return 0;
@@ -987,6 +1005,20 @@ int train_treinar(Brain *brain, const char *arquivo, unsigned int epocas,
         train_stats_init(&local);
         stats = &local;
     }
+    if (strlen(arquivo) >= sizeof ctx.arquivo) {
+        train_stats_init(stats);
+        snprintf(stats->motivo, sizeof stats->motivo,
+                 "o caminho do corpus excede o limite de %zu bytes",
+                 sizeof ctx.arquivo - 1);
+        return 0;
+    }
+    if (dir_treino != NULL && dir_treino[0] != '\0' &&
+        strlen(dir_treino) >= sizeof dir) {
+        train_stats_init(stats);
+        snprintf(stats->motivo, sizeof stats->motivo,
+                 "o caminho do diretório de treino excede 1023 bytes");
+        return 0;
+    }
     if (epocas == 0) {
         epocas = TRAIN_EPOCAS_PADRAO;
     }
@@ -1112,6 +1144,12 @@ int train_retomar(Brain *brain, const char *dir_treino,
     if (stats == NULL) {
         train_stats_init(&local);
         stats = &local;
+    }
+    if (strlen(dir_treino) >= sizeof ctx.dir) {
+        train_stats_init(stats);
+        snprintf(stats->motivo, sizeof stats->motivo,
+                 "o caminho do diretório de treino excede 1023 bytes");
+        return 0;
     }
     memset(&ctx, 0, sizeof ctx);
     ctx.brain = brain;

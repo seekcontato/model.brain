@@ -17,6 +17,7 @@
 #include "language/semantic_network.h"
 #include "language/syntax_network.h"
 #include "language/word_generator.h"
+#include "language/utf8_util.h"
 
 static int passados = 0;
 static int falhados = 0;
@@ -212,6 +213,9 @@ static void testa_semantica(void) {
     semnet_learn_sentence(sn, "cachorro \xC3\xA9 animal");
     TEST(semnet_concept_count(sn) == 2);
     TEST(semnet_relation_count(sn) == 1);
+    semnet_learn_sentence(sn, "O ferro N\xC3\x83O \xC3\xA9 metal.");
+    TEST(semnet_relation_count(sn) == 1);
+    TEST(semnet_find_concept(sn, "ferro") == NULL);
     TEST(semnet_find_concept(sn, "cachorro") != NULL);
     TEST(semnet_find_concept(sn, "animal") != NULL);
     n = semnet_related(sn, "cachorro", relacionados, 8);
@@ -317,6 +321,211 @@ static void testa_autoreg(void) {
     lexicon_destroy(lex);
 }
 
+static void testa_utf8_truncado(void) {
+    static const char truncados[][5] = {
+        {(char)0xC3, '\0'},
+        {(char)0xE2, '\0'},
+        {(char)0xE2, (char)0x82, '\0'},
+        {(char)0xF0, '\0'},
+        {(char)0xF0, (char)0x9F, '\0'},
+        {(char)0xF0, (char)0x9F, (char)0x92, '\0'}
+    };
+    Lexicon *lex = lexicon_create();
+    SemanticNet *sn = semnet_create();
+    char palavras[4][64];
+    char silabas[4][16];
+    char frase[64];
+    unsigned int i;
+
+    printf("== UTF-8 incompleto ==\n");
+    TEST(lex != NULL);
+    TEST(sn != NULL);
+    for (i = 0; i < sizeof truncados / sizeof truncados[0]; i++) {
+        int consumido = 0;
+
+        (void)breg_encode_char(truncados[i], &consumido);
+        TEST(consumido == 1);
+        TEST(autoreg_dividir_palavras(truncados[i], palavras, 4) >= 0);
+        TEST(syntax_split_words(truncados[i], palavras, 4) >= 0);
+        if (lex != NULL) {
+            (void)lexicon_add_word(lex, truncados[i]);
+        }
+        (void)morph_split_syllables(truncados[i], silabas, 4);
+        if (sn != NULL) {
+            snprintf(frase, sizeof frase, "gato é %s", truncados[i]);
+            semnet_learn_sentence(sn, frase);
+        }
+    }
+    lexicon_destroy(lex);
+    semnet_destroy(sn);
+}
+
+static void testa_utf8_decoder(void) {
+    static const struct {
+        const char *texto;
+        unsigned int primeiro_byte;
+    } invalidos[] = {
+        {"\xC0\xAF", 0xC0},             /* overlong em 2 bytes */
+        {"\xE0\x80\x80", 0xE0},        /* overlong em 3 bytes */
+        {"\xED\xA0\x80", 0xED},        /* surrogate UTF-16 */
+        {"\xF0\x80\x80\x80", 0xF0},   /* overlong em 4 bytes */
+        {"\xF4\x90\x80\x80", 0xF4},   /* acima de U+10FFFF */
+        {"\xF5\x80\x80\x80", 0xF5},   /* byte inicial proibido */
+        {"\xE2\x28\xA1", 0xE2},        /* continuação inválida */
+        {"\x80", 0x80},                 /* continuação isolada */
+        {"\xE2", 0xE2},                 /* sequência truncada */
+        {"\xE2\x82", 0xE2}              /* sequência truncada */
+    };
+    unsigned int cp = 0;
+    unsigned int i;
+
+    printf("== decodificador UTF-8 estrito ==\n");
+    TEST(utf8_decode_cp("A", &cp) == 1 && cp == 0x41);
+    TEST(utf8_decode_cp("\xC3\xA1", &cp) == 2 && cp == 0xE1);
+    TEST(utf8_decode_cp("\xE2\x82\xAC", &cp) == 3 && cp == 0x20AC);
+    TEST(utf8_decode_cp("\xF0\x9F\x98\x80", &cp) == 4 &&
+         cp == 0x1F600);
+    TEST(utf8_decode_cp(NULL, &cp) == 0);
+    TEST(utf8_decode_cp("A", NULL) == 0);
+    for (i = 0; i < sizeof invalidos / sizeof invalidos[0]; i++) {
+        TEST(utf8_decode_cp(invalidos[i].texto, &cp) == 1);
+        TEST(cp == invalidos[i].primeiro_byte);
+    }
+}
+
+static void testa_casefold_nfc_latin1(void)
+{
+    static const struct {
+        const char *nfc;
+        const char *nfd;
+    } pares[] = {
+        {"\xC3\x80", "A\xCC\x80"}, {"\xC3\x81", "A\xCC\x81"},
+        {"\xC3\x82", "A\xCC\x82"}, {"\xC3\x83", "A\xCC\x83"},
+        {"\xC3\x84", "A\xCC\x88"}, {"\xC3\x85", "A\xCC\x8A"},
+        {"\xC3\x87", "C\xCC\xA7"}, {"\xC3\x88", "E\xCC\x80"},
+        {"\xC3\x89", "E\xCC\x81"}, {"\xC3\x8A", "E\xCC\x82"},
+        {"\xC3\x8B", "E\xCC\x88"}, {"\xC3\x8C", "I\xCC\x80"},
+        {"\xC3\x8D", "I\xCC\x81"}, {"\xC3\x8E", "I\xCC\x82"},
+        {"\xC3\x8F", "I\xCC\x88"}, {"\xC3\x91", "N\xCC\x83"},
+        {"\xC3\x92", "O\xCC\x80"}, {"\xC3\x93", "O\xCC\x81"},
+        {"\xC3\x94", "O\xCC\x82"}, {"\xC3\x95", "O\xCC\x83"},
+        {"\xC3\x96", "O\xCC\x88"}, {"\xC3\x99", "U\xCC\x80"},
+        {"\xC3\x9A", "U\xCC\x81"}, {"\xC3\x9B", "U\xCC\x82"},
+        {"\xC3\x9C", "U\xCC\x88"}, {"\xC3\x9D", "Y\xCC\x81"},
+        {"\xC3\xBF", "Y\xCC\x88"}
+    };
+    char chave[16];
+    const char original[] = "E\xCC\x81";
+    size_t i;
+
+    printf("== equivalencia canonica Latin-1 limitada ==\n");
+    for (i = 0; i < sizeof pares / sizeof pares[0]; i++) {
+        TEST(utf8_casecmp(pares[i].nfc, pares[i].nfd) == 0);
+        TEST(utf8_casecmp(pares[i].nfd, pares[i].nfc) == 0);
+    }
+    TEST(utf8_casecmp("\xC3\x89", "E\xCC\x81") == 0);
+    TEST(utf8_casefold_copy(original, chave, sizeof chave) ==
+         strlen("\xC3\xA9"));
+    TEST(strcmp(chave, "\xC3\xA9") == 0);
+    TEST(strcmp(original, "E\xCC\x81") == 0);
+    TEST(utf8_casecmp("e\xCC\x81", "e\xCC\x82") != 0);
+    TEST(utf8_casecmp("a\xCC\x88\xCC\x81",
+                      "a\xCC\x81\xCC\x88") != 0);
+    TEST(utf8_casecmp("a\xCC\x84", "\xC4\x81") != 0);
+}
+
+static void testa_casefold_limites_utf8(void)
+{
+    enum { LONG_SIZE = 4096 };
+    char longo_a[LONG_SIZE + 1];
+    char longo_b[LONG_SIZE + 1];
+    char original_a[LONG_SIZE + 1];
+    char original_b[LONG_SIZE + 1];
+    char copia[16];
+    char saida[8];
+    char invalido[] = {(char)0xFF, '\0'};
+    char invalido_original[] = {(char)0xFF, '\0'};
+    char truncado2[] = {(char)0xC3, '\0'};
+    char truncado2_original[] = {(char)0xC3, '\0'};
+    char truncado3[] = {(char)0xE2, (char)0x82, '\0'};
+    char truncado3_original[] = {(char)0xE2, (char)0x82, '\0'};
+    char truncado4[] = {(char)0xF0, (char)0x9F, (char)0x98, '\0'};
+    char truncado4_original[] = {(char)0xF0, (char)0x9F, (char)0x98, '\0'};
+    char composto[] = {'E', (char)0xCC, (char)0x81, '\0'};
+    char composto_original[] = {'E', (char)0xCC, (char)0x81, '\0'};
+    size_t escritos = 99;
+    size_t i;
+
+    printf("== limites do casefold UTF-8 ==\n");
+    memset(longo_a, 'A', LONG_SIZE);
+    memset(longo_b, 'a', LONG_SIZE);
+    longo_a[LONG_SIZE] = '\0';
+    longo_b[LONG_SIZE] = '\0';
+    memcpy(original_a, longo_a, sizeof longo_a);
+    memcpy(original_b, longo_b, sizeof longo_b);
+    TEST(utf8_casecmp(longo_a, longo_b) == 0);
+    TEST(memcmp(longo_a, original_a, sizeof longo_a) == 0);
+    TEST(memcmp(longo_b, original_b, sizeof longo_b) == 0);
+    longo_b[LONG_SIZE - 1] = 'b';
+    memcpy(original_b, longo_b, sizeof longo_b);
+    TEST(utf8_casecmp(longo_a, longo_b) != 0);
+    TEST(memcmp(longo_a, original_a, sizeof longo_a) == 0);
+    TEST(memcmp(longo_b, original_b, sizeof longo_b) == 0);
+
+    TEST(utf8_casecmp(invalido, invalido_original) == 0);
+    TEST(utf8_casecmp(invalido, "x") != 0);
+    TEST(utf8_casecmp(truncado2, truncado2_original) == 0);
+    TEST(utf8_casecmp(truncado3, truncado3_original) == 0);
+    TEST(utf8_casecmp(truncado4, truncado4_original) == 0);
+    TEST(utf8_casecmp(truncado2, "\xC3\xA9") != 0);
+    TEST(utf8_casecmp(truncado3, "\xE2\x82\xAC") != 0);
+    TEST(utf8_casecmp(truncado4, "\xF0\x9F\x98\x80") != 0);
+    TEST(utf8_casefold_copy_checked(invalido, copia, sizeof copia,
+                                    &escritos) == 1);
+    TEST(escritos == 1 && memcmp(copia, invalido, 2) == 0);
+    TEST(utf8_casefold_copy_checked(truncado3, copia, sizeof copia,
+                                    &escritos) == 1);
+    TEST(escritos == 2 && memcmp(copia, truncado3, 3) == 0);
+    TEST(memcmp(invalido, invalido_original, sizeof invalido) == 0);
+    TEST(memcmp(truncado2, truncado2_original, sizeof truncado2) == 0);
+    TEST(memcmp(truncado3, truncado3_original, sizeof truncado3) == 0);
+    TEST(memcmp(truncado4, truncado4_original, sizeof truncado4) == 0);
+
+    TEST(utf8_casefold_copy_checked("abcd", saida, 5, &escritos) == 1);
+    TEST(escritos == 4 && strcmp(saida, "abcd") == 0);
+    memset(saida, 'Q', sizeof saida);
+    TEST(utf8_casefold_copy_checked("abcd", saida, 4, &escritos) == 0);
+    TEST(escritos == 0 && saida[0] == '\0');
+    TEST(utf8_casefold_copy_checked("\xC3\xA9", saida, 3,
+                                    &escritos) == 1);
+    TEST(escritos == 2 && strcmp(saida, "\xC3\xA9") == 0);
+    memset(saida, 'Q', sizeof saida);
+    TEST(utf8_casefold_copy_checked("\xC3\xA9", saida, 2,
+                                    &escritos) == 0);
+    TEST(escritos == 0 && saida[0] == '\0');
+    TEST(utf8_casefold_copy_checked(composto, saida, 3,
+                                    &escritos) == 1);
+    TEST(escritos == 2 && strcmp(saida, "\xC3\xA9") == 0);
+    memset(saida, 'Q', sizeof saida);
+    TEST(utf8_casefold_copy_checked("a\xC3\xA9", saida, 3,
+                                    &escritos) == 0);
+    TEST(escritos == 0 && saida[0] == '\0');
+    TEST(utf8_casefold_copy("a\xC3\xA9", saida, 3) == 0);
+    TEST(saida[0] == '\0');
+    TEST(memcmp(composto, composto_original, sizeof composto) == 0);
+
+    for (i = 0; i < sizeof saida; i++) {
+        saida[i] = 'Q';
+    }
+    TEST(utf8_casefold_copy_checked(NULL, saida, sizeof saida,
+                                    &escritos) == 0);
+    TEST(escritos == 0 && saida[0] == '\0');
+    saida[0] = 'Q';
+    escritos = 99;
+    TEST(utf8_casefold_copy_checked("x", saida, 0, &escritos) == 0);
+    TEST(escritos == 0 && saida[0] == 'Q');
+}
+
 int main(void) {
     testa_breg();
     testa_charnet();
@@ -326,6 +535,10 @@ int main(void) {
     testa_sintaxe();
     testa_wordgen();
     testa_autoreg();
+    testa_utf8_truncado();
+    testa_utf8_decoder();
+    testa_casefold_nfc_latin1();
+    testa_casefold_limites_utf8();
     printf("\nlinguagem: %d passaram, %d falharam\n", passados, falhados);
     return falhados == 0 ? 0 : 1;
 }

@@ -5,6 +5,7 @@
 #include "core/brain.h"
 
 #include "communication/dialogue.h"
+#include "learning/autonomous_learning.h"
 #include "learning/plasticity.h"
 #include "memory/consolidation.h"
 #include "memory/forgetting.h"
@@ -28,6 +29,18 @@
 
 #define REDE_CAPACIDADE    32
 #define REDE_N_NEURONIOS   32
+
+static int verificar_crescimento_aprendizado(void *context,
+                                             unsigned int novos_neuronios,
+                                             unsigned int novas_sinapses,
+                                             unsigned int novos_bindings)
+{
+    Brain *brain = (Brain *)context;
+
+    return auto_limites_crescimento_ok_locked(brain, novos_neuronios,
+                                              novas_sinapses,
+                                              novos_bindings, NULL, 0);
+}
 
 /* Cria uma rede ja povoada com neuronios encadeados por sinapses. */
 static NeuralNetwork *criar_rede_povoada(unsigned int id, const char *nome,
@@ -194,7 +207,8 @@ Brain *brain_create(const char *name)
 
     /* Aprendizado e metabolismo. */
     aprendizado = region_find_network(brain->adaptive, REDE_APRENDIZADO);
-    brain->learning = learning_engine_create(aprendizado);
+    brain->learning = learning_engine_create_with_lock(aprendizado,
+                                                       &brain->lock);
     brain->metabolism = metabolism_create(100.0f, 100);
     brain->experiences = experience_log_create();
     if (brain->learning == NULL || brain->metabolism == NULL ||
@@ -205,6 +219,12 @@ Brain *brain_create(const char *name)
     /* Seguranca. */
     brain->permissions = permissions_default();
     brain->limits = limits_default();
+    learning_engine_set_growth_guard(brain->learning,
+                                     verificar_crescimento_aprendizado,
+                                     brain);
+    if (!learning_engine_start(brain->learning)) {
+        goto falhou;
+    }
     return brain;
 
 falhou:
@@ -335,7 +355,6 @@ void brain_tick(Brain *brain)
             }
             network_propagate(net);
         }
-        region_propagate_all(reg);
     }
     if (brain->intentions != NULL) {
         intention_tick(brain->intentions);
@@ -401,7 +420,9 @@ static int extrair_fato(const char *texto, char *sujeito, size_t sujeito_tam,
     int i = 0;
     int inicio_sujeito = 0;
 
-    if (texto == NULL) {
+    if (texto == NULL || sujeito == NULL || objeto == NULL ||
+        sujeito_tam == 0 || objeto_tam == 0 ||
+        auto_frase_contem_negacao(texto)) {
         return 0;
     }
     strncpy(copia, texto, sizeof copia - 1);
@@ -493,6 +514,8 @@ void brain_learn_text(Brain *brain, const char *text, int is_fact)
     char episodio[300];
     char sujeito[64];
     char objeto[64];
+    AutoFato fatos_extraidos[2];
+    int n_fatos_extraidos = 0;
     int tipo = 0;
     float recompensa = 0.0f;
     NeuralNetwork *rede_memoria = NULL;
@@ -500,15 +523,58 @@ void brain_learn_text(Brain *brain, const char *text, int is_fact)
     if (brain == NULL || text == NULL || text[0] == '\0') {
         return;
     }
+    n_fatos_extraidos = auto_extrair_fatos(text, fatos_extraidos, 2);
+    learning_engine_transaction_begin(brain->learning);
     pthread_mutex_lock(&brain->lock);
     charnet_train_text(brain->chars, text);
     lexicon_learn_text(brain->lexicon, text);
     semnet_learn_sentence(brain->semnet, text);
     autoreg_train_text(brain->autoreg, text);
     if (extrair_fato(text, sujeito, sizeof sujeito, objeto,
-                     sizeof objeto)) {
+                     sizeof objeto) &&
+        !(n_fatos_extraidos > 0 &&
+          (fatos_extraidos[0].subject_type != SEMANTIC_ENTITY_UNKNOWN ||
+           strcmp(fatos_extraidos[0].relation,
+                  SEMANTIC_RELATION_COUNTRY_ALIAS) == 0))) {
         semmem_add_fact(brain->semmem, sujeito, "é", objeto,
                         is_fact ? 0.9f : 0.5f);
+    }
+    {
+        int i;
+
+        for (i = 0; i < n_fatos_extraidos; i++) {
+            const char *relation = fatos_extraidos[i].relation;
+            int relation_type = 0;
+            float confidence = is_fact ? 0.9f : 0.5f;
+
+            if (strcmp(relation, SEMANTIC_RELATION_COUNTRY_ALIAS) == 0) {
+                semmem_add_fact(brain->semmem, fatos_extraidos[i].subject,
+                                relation, fatos_extraidos[i].object,
+                                confidence);
+                continue;
+            }
+            if (fatos_extraidos[i].subject_type !=
+                SEMANTIC_ENTITY_UNKNOWN) {
+                semmem_add_fact_typed(
+                    brain->semmem, fatos_extraidos[i].subject, relation,
+                    fatos_extraidos[i].object, confidence,
+                    fatos_extraidos[i].subject_type);
+            }
+            if (strcmp(relation, "são") == 0) {
+                relation_type = REL_IS_A;
+            } else if (strcmp(relation, "de") == 0 ||
+                       strcmp(relation, "faz parte de") == 0) {
+                relation_type = REL_PART_OF;
+            } else {
+                continue;
+            }
+            semmem_add_fact(brain->semmem, fatos_extraidos[i].subject,
+                            relation, fatos_extraidos[i].object, confidence);
+            semnet_add_relation(brain->semnet,
+                                fatos_extraidos[i].subject,
+                                fatos_extraidos[i].object, relation_type,
+                                confidence);
+        }
     }
     snprintf(episodio, sizeof episodio, "Aprendeu: %.280s", text);
     episodic_add(brain->episodic, episodio, brain->tick,
@@ -516,8 +582,8 @@ void brain_learn_text(Brain *brain, const char *text, int is_fact)
     tipo = is_fact ? EXP_FACT : EXP_HYPOTHESIS;
     recompensa = is_fact ? 0.9f : 0.0f;
     experience_add(brain->experiences, text, tipo, recompensa, brain->tick);
-    learning_submit_experience(brain->learning, text, tipo, recompensa,
-                               brain->tick);
+    learning_submit_experience_in_transaction(brain->learning, text, tipo,
+                                              recompensa, brain->tick);
     /* Armazena um padrao distribuido simples na memoria distribuida,
      * usando neuronios da rede de memoria. */
     rede_memoria = region_find_network(brain->memory_region, REDE_MEMORIA);
@@ -538,6 +604,7 @@ void brain_learn_text(Brain *brain, const char *text, int is_fact)
     }
     wordgen_collect(brain->wordgen);
     pthread_mutex_unlock(&brain->lock);
+    learning_engine_transaction_end(brain->learning);
 }
 
 /* Responde a uma entrada (ciclo completo de dialogo). Devolve 1 se
@@ -553,10 +620,27 @@ int brain_respond(Brain *brain, const char *input, char *out, size_t out_size)
 /* Salva/carrega o cerebro inteiro (checkpoints). Devolve 1 se ok. */
 int brain_save(Brain *brain, const char *dir)
 {
+    int ok = 0;
+    int restart_learning = 0;
+
     if (brain == NULL || dir == NULL) {
         return 0;
     }
-    return checkpoint_save(brain, dir);
+    if (brain->learning != NULL) {
+        learning_engine_transaction_begin(brain->learning);
+        restart_learning = learning_engine_is_running(brain->learning);
+        learning_engine_stop_in_transaction(brain->learning);
+        (void)learning_apply_pending(brain->learning);
+    }
+    ok = checkpoint_save(brain, dir);
+    if (brain->learning != NULL) {
+        if (restart_learning &&
+            !learning_engine_start_in_transaction(brain->learning)) {
+            ok = 0;
+        }
+        learning_engine_transaction_end(brain->learning);
+    }
+    return ok;
 }
 
 /* Aplica a regra de Hebb na rede de aprendizado da regiao adaptativa. */
@@ -567,10 +651,12 @@ void brain_plasticidade(Brain *brain, float taxa)
     if (brain == NULL || brain->adaptive == NULL) {
         return;
     }
+    pthread_mutex_lock(&brain->lock);
     rede = region_find_network(brain->adaptive, REDE_APRENDIZADO);
     if (rede != NULL) {
         plasticity_apply(rede, taxa);
     }
+    pthread_mutex_unlock(&brain->lock);
 }
 
 /* Armazena um padrao distribuido simples para um texto. */
@@ -582,6 +668,7 @@ void brain_distmem_store_text(Brain *brain, const char *text,
     if (brain == NULL || text == NULL) {
         return;
     }
+    pthread_mutex_lock(&brain->lock);
     rede_memoria = region_find_network(brain->memory_region, REDE_MEMORIA);
     if (rede_memoria != NULL && rede_memoria->neuron_count > 0) {
         unsigned long ids[8];
@@ -597,14 +684,18 @@ void brain_distmem_store_text(Brain *brain, const char *text,
         }
         distmem_store(brain->distmem, text, ids, pesos, n, importance);
     }
+    pthread_mutex_unlock(&brain->lock);
 }
 
 int brain_load(Brain *brain, const char *dir)
 {
+    int ok = 0;
+
     if (brain == NULL || dir == NULL) {
         return 0;
     }
-    return checkpoint_load(brain, dir);
+    ok = checkpoint_load(brain, dir);
+    return ok;
 }
 
 /* Imprime um resumo do estado (neurônios, sinapses, palavras, memorias). */

@@ -452,7 +452,10 @@ int geracao_responder_guiada(AutoReg *ar, const char *pergunta,
             (sobre == melhor_sobre && n == melhor_n &&
              conf > melhor_conf)) {
             for (j = 0; j < n; j++) {
-                snprintf(melhor[j], sizeof melhor[j], "%s", cand[j]);
+                /* A palavra cabe em 64 bytes incluindo o NUL. Limita a
+                 * leitura a 63 mesmo se o compilador nao inferir esse
+                 * limite ao analisar a matriz de candidatas. */
+                snprintf(melhor[j], sizeof melhor[j], "%.63s", cand[j]);
             }
             melhor_n = n;
             melhor_sobre = sobre;

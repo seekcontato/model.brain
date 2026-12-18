@@ -2,15 +2,16 @@
  * frases com as palavras que ja aprendeu (preditor autorregressivo),
  * em vez de so lembrar ou dizer "nao sei".
  * Cobre: geracao direta com o preditor, integracao no chat
- * (AUTORREGRESSIVO PRIMEIRO na 1.2.0: a resposta e gerada, com a
- * memoria como guia; a lembranca so responde quando a geracao
- * falha; "nao sei" por ultimo), termino da geracao (maximo 20
+ * (AUTORREGRESSIVO PRIMEIRO na 1.2.0: perguntas comuns usam a
+ * memoria como guia; o template estrito de capital exige Country/City
+ * explícitos e retorna o fato aprendido; "nao sei" por ultimo),
+ * termino da geracao (maximo 20
  * palavras, sem repeticao 3x seguidas, sem loop), corte do fim (a
  * frase nunca termina numa palavra de funcao), multiplas sementes
  * (vence a frase valida mais longa; em empate, a de maior
  * confianca media), o caso real "como vc pode", e geracao apos
- * carregar um checkpoint v1 (os bigramas sao reconstruidos na
- * carga, sem mudar o formato).
+ * carregar um checkpoint v2 (os bigramas sao reconstruidos na
+ * carga, sem serializacao propria).
  * Usa assert e imprime quantos testes passaram.
  * Em pt-BR. */
 #include <assert.h>
@@ -157,6 +158,39 @@ static void teste_geracao_direta(void)
     TESTE(geracao_responder(ar, "", resposta, sizeof resposta) == 0);
     TESTE(geracao_responder(NULL, "o que o gato come?", resposta,
                             sizeof resposta) == 0);
+    autoreg_destroy(ar);
+    lexicon_destroy(lex);
+}
+
+/* ---------- Token no limite do buffer: 63 bytes mais NUL ---------- */
+
+static void teste_palavra_no_limite(void)
+{
+    Lexicon *lex = lexicon_create();
+    AutoReg *ar = autoreg_create(lex);
+    char semente[64];
+    char texto[128];
+    char resposta[1024] = "";
+    int gerou = 0;
+
+    TESTE(ar != NULL);
+    if (ar == NULL) {
+        lexicon_destroy(lex);
+        return;
+    }
+    memset(semente, 'x', sizeof semente - 1);
+    semente[sizeof semente - 1] = '\0';
+    snprintf(texto, sizeof texto, "%s aprende bem", semente);
+    autoreg_train_text(ar, texto);
+    gerou = geracao_responder(ar, semente, resposta, sizeof resposta);
+    TESTE(gerou == 1);
+    if (gerou == 1) {
+        TESTE(strlen(resposta) > 63);
+        TESTE(resposta[0] == 'X');
+        TESTE(memcmp(resposta + 1, semente + 1, 62) == 0);
+        TESTE(resposta[63] == ' ');
+        TESTE(strstr(resposta, "aprende bem") != NULL);
+    }
     autoreg_destroy(ar);
     lexicon_destroy(lex);
 }
@@ -413,6 +447,8 @@ static void ensinar_chat(Brain *b)
 {
     brain_learn_text(b, "o gato dorme no sofá.", 0);
     brain_learn_text(b, "o cachorro come ração.", 0);
+    brain_learn_text(b, "França é um país", 1);
+    brain_learn_text(b, "Paris é uma cidade", 1);
     brain_learn_text(b, "A capital da França é Paris", 1);
 }
 
@@ -435,16 +471,13 @@ static void teste_geracao_no_chat(void)
     TESTE(strstr(resposta, "Não sei") == NULL);
     TESTE(contar_palavras(resposta) <= GERACAO_MAX_PALAVRAS);
     TESTE(tem_repeticao_tripla(resposta) == 0);
-    /* Memoria forte continua protegendo o fato seco, mas agora a
-     * resposta e GERADA ("Capital da frança é paris.", com
-     * maiuscula inicial), guiada pela lembranca — nao a copia
-     * literal da lembranca em minusculas. A maiuscula prova que o
-     * caminho de geracao foi usado. */
+    /* O template estrito usa o Country e o candidato City explícitos e
+     * retorna o fato de capital aprendido, sem passar pela geração. */
     soube = brain_respond(b, "qual é a capital da frança?", resposta,
                           sizeof resposta);
     TESTE(soube == 1);
-    TESTE(strstr(resposta, "paris") != NULL);
-    TESTE(resposta[0] == 'C');
+    TESTE(strstr(resposta, "Paris") != NULL);
+    TESTE(resposta[0] == 'A');
     /* Assunto desconhecido continua "nao sei" + lacuna. */
     soube = brain_respond(b, "qual é a capital do japão?", resposta,
                           sizeof resposta);
@@ -481,8 +514,9 @@ static void caminho_teste(char *dst, size_t dst_size, const char *nome)
 static void remover_diretorio_teste(const char *dir)
 {
     static const char *arquivos[] = {
-        "networks.bin", "vocabulary.txt", "facts.txt", "episodes.txt",
-        "concepts.txt", "relations.txt", "brain.json", NULL
+        "networks.bin", "adaptive_network.bin", "token_bindings.txt",
+        "vocabulary.txt", "facts.txt", "episodes.txt", "concepts.txt",
+        "relations.txt", "brain.json", NULL
     };
     int i = 0;
 
@@ -504,8 +538,8 @@ static void teste_geracao_checkpoint(void)
     char resposta[1024];
     int soube = 0;
 
-    /* O formato do checkpoint nao mudou: versao 1 do networks.bin. */
-    TESTE(NEURAL_STORAGE_VERSION == 1);
+    /* Novos checkpoints usam o formato portátil v2 de networks.bin. */
+    TESTE(NEURAL_STORAGE_VERSION == 2);
     TESTE(b != NULL);
     if (b == NULL) {
         return;
@@ -516,7 +550,7 @@ static void teste_geracao_checkpoint(void)
     TESTE(brain_save(b, dir) == 1);
     brain_destroy(b);
 
-    /* Carrega o checkpoint v1 num cerebro novo: os bigramas nao
+    /* Carrega o checkpoint v2 num cerebro novo: os bigramas nao
      * estao salvos no arquivo, mas sao reconstruidos na carga a
      * partir dos episodios e fatos — a geracao funciona. */
     b2 = brain_create("Outro");
@@ -537,8 +571,8 @@ static void teste_geracao_checkpoint(void)
     soube = brain_respond(b2, "qual é a capital da frança?", resposta,
                           sizeof resposta);
     TESTE(soube == 1);
-    TESTE(strstr(resposta, "paris") != NULL);
-    TESTE(resposta[0] == 'C');
+    TESTE(strstr(resposta, "Paris") != NULL);
+    TESTE(resposta[0] == 'A');
     brain_destroy(b2);
     remover_diretorio_teste(dir);
 }
@@ -546,6 +580,7 @@ static void teste_geracao_checkpoint(void)
 int main(void)
 {
     teste_geracao_direta();
+    teste_palavra_no_limite();
     teste_como_vc_pode();
     teste_termino();
     teste_corte_palavra_funcao();

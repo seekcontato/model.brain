@@ -54,6 +54,32 @@ static void normalizar(char *dst, size_t dst_size, const char *src)
     dst[n] = '\0';
 }
 
+static int pergunta_termina_com_interrogacao_unica(const char *texto)
+{
+    const char *p = NULL;
+    const char *interrogacao = NULL;
+    unsigned int quantidade = 0;
+
+    if (texto == NULL) {
+        return 0;
+    }
+    for (p = texto; *p != '\0'; p++) {
+        if (*p == '?') {
+            interrogacao = p;
+            quantidade++;
+        }
+    }
+    if (quantidade != 1 || interrogacao == NULL) {
+        return 0;
+    }
+    for (p = interrogacao + 1; *p != '\0'; p++) {
+        if (*p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* 1 se a palavra e uma stopword (artigo, preposicao, interrogativo,
  * verbo de ligacao ou outra palavra sem conteudo para a lacuna). */
 static int eh_stopword(const char *palavra)
@@ -67,7 +93,7 @@ static int eh_stopword(const char *palavra)
         "quanto", "quanta", "é", "são", "ser", "esta", "está", "estão",
         "foi", "sou", "eu", "você", "ele", "ela", "me", "meu", "minha",
         "meus", "minhas", "se", "não", "sim", "e", "ou", "mas", "muito",
-        "mais", "menos", "sobre", "isso", "isto", "este", "esta",
+        "mais", "menos", "mesmo", "sobre", "isso", "isto", "este", "esta",
         "estes", "estas", "esse", "essa", "aquilo", "há", "tem", "têm",
         "saber", "sabe", "sabes", "diga", "diga-me", "fale",
         NULL
@@ -82,8 +108,9 @@ static int eh_stopword(const char *palavra)
     return 0;
 }
 
-/* Extrai as palavras-chave de uma pergunta (palavras com conteudo,
- * sem stopwords, com ao menos 3 bytes). Devolve a quantidade. */
+/* Extrai palavras com conteudo, sem stopwords e com ao menos 3 bytes.
+ * Retorna -1 se algum token exceder o campo e nao puder ser comparado
+ * integralmente. */
 static int extrair_palavras_chave(const char *pergunta,
                                   char palavras[][64], int max_palavras)
 {
@@ -101,6 +128,7 @@ static int extrair_palavras_chave(const char *pergunta,
         size_t n = 0;
         int j = 0;
         int repetida = 0;
+        int token_longo = 0;
 
         while (*p != '\0' && !eh_letra_palavra((unsigned char)*p)) {
             p++;
@@ -108,15 +136,18 @@ static int extrair_palavras_chave(const char *pergunta,
         if (*p == '\0') {
             break;
         }
-        while (*p != '\0' && eh_letra_palavra((unsigned char)*p) &&
-               n + 1 < sizeof buf) {
-            buf[n++] = *p;
-            p++;
-        }
         while (*p != '\0' && eh_letra_palavra((unsigned char)*p)) {
+            if (n + 1 < sizeof buf) {
+                buf[n++] = *p;
+            } else {
+                token_longo = 1;
+            }
             p++;
         }
         buf[n] = '\0';
+        if (token_longo) {
+            return -1;
+        }
         if (n < 3 || eh_stopword(buf)) {
             continue;
         }
@@ -193,6 +224,108 @@ int gaps_looks_like_question(const char *text)
     return 0;
 }
 
+/* Templates deliberadamente estreitos de capital pedem uma cidade associada
+ * a um contexto explicitamente Country. A forma sem artigo só aceita
+ * de/do/da; a elíptica admite de/do/da/dos/das e ambas limitam o nome a uma ou
+ * duas palavras. */
+static SemanticEntityType tipo_esperado_da_pergunta(
+    const char *question, SemanticEntityType *context_type)
+{
+    char normal[128];
+    char tokens[16][64];
+    const char *p;
+    int count = 0;
+    int indice_preposicao = 0;
+    int inicio_pais = 0;
+    int sem_artigo = 0;
+    int i = 0;
+
+    if (context_type != NULL) {
+        *context_type = SEMANTIC_ENTITY_UNKNOWN;
+    }
+    if (question == NULL || strlen(question) >= sizeof normal) {
+        return SEMANTIC_ENTITY_UNKNOWN;
+    }
+    normalizar(normal, sizeof normal, question);
+    p = normal;
+    while (*p != '\0') {
+        size_t n = 0;
+        int longo = 0;
+
+        while (*p != '\0' && !eh_letra_palavra((unsigned char)*p)) {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        if (count >= (int)(sizeof tokens / sizeof tokens[0])) {
+            return SEMANTIC_ENTITY_UNKNOWN;
+        }
+        while (*p != '\0' && eh_letra_palavra((unsigned char)*p)) {
+            if (n + 1 < sizeof tokens[0]) {
+                tokens[count][n++] = *p;
+            } else {
+                longo = 1;
+            }
+            p++;
+        }
+        if (longo) {
+            return SEMANTIC_ENTITY_UNKNOWN;
+        }
+        tokens[count][n] = '\0';
+        count++;
+    }
+    if (count >= 3 && count <= 4 && strcmp(tokens[0], "capital") == 0 &&
+        pergunta_termina_com_interrogacao_unica(question)) {
+        indice_preposicao = 1;
+        inicio_pais = 2;
+    } else {
+        if (count < 4 || strcmp(tokens[0], "qual") != 0) {
+            return SEMANTIC_ENTITY_UNKNOWN;
+        }
+        if (count >= 6 && strcmp(tokens[1], "é") == 0 &&
+            strcmp(tokens[2], "a") == 0 && strcmp(tokens[3], "capital") == 0) {
+            indice_preposicao = 4;
+            inicio_pais = 5;
+        } else if (strcmp(tokens[1], "a") == 0 &&
+                   strcmp(tokens[2], "capital") == 0) {
+            indice_preposicao = 3;
+            inicio_pais = 4;
+        } else if (strcmp(tokens[1], "capital") == 0) {
+            indice_preposicao = 2;
+            inicio_pais = 3;
+            sem_artigo = 1;
+        } else {
+            return SEMANTIC_ENTITY_UNKNOWN;
+        }
+    }
+    if (count - inicio_pais != 1 && count - inicio_pais != 2) {
+        return SEMANTIC_ENTITY_UNKNOWN;
+    }
+    if (sem_artigo) {
+        if (strcmp(tokens[indice_preposicao], "de") != 0 &&
+            strcmp(tokens[indice_preposicao], "do") != 0 &&
+            strcmp(tokens[indice_preposicao], "da") != 0) {
+            return SEMANTIC_ENTITY_UNKNOWN;
+        }
+    } else if (strcmp(tokens[indice_preposicao], "de") != 0 &&
+               strcmp(tokens[indice_preposicao], "do") != 0 &&
+               strcmp(tokens[indice_preposicao], "da") != 0 &&
+               strcmp(tokens[indice_preposicao], "dos") != 0 &&
+               strcmp(tokens[indice_preposicao], "das") != 0) {
+        return SEMANTIC_ENTITY_UNKNOWN;
+    }
+    for (i = inicio_pais; i < count; i++) {
+        if (strlen(tokens[i]) < 3 || eh_stopword(tokens[i])) {
+            return SEMANTIC_ENTITY_UNKNOWN;
+        }
+    }
+    if (context_type != NULL) {
+        *context_type = SEMANTIC_ENTITY_COUNTRY;
+    }
+    return SEMANTIC_ENTITY_CITY;
+}
+
 /* ---------- Registro ---------- */
 
 int gaps_register(KnowledgeGaps *g, const char *question,
@@ -238,11 +371,17 @@ int gaps_register(KnowledgeGaps *g, const char *question,
     nova = &g->items[g->count];
     memset(nova, 0, sizeof *nova);
     snprintf(nova->question, sizeof nova->question, "%s", normal);
+    nova->expected_type = tipo_esperado_da_pergunta(
+        normal, &nova->expected_context_type);
     n_palavras = extrair_palavras_chave(normal, palavras,
                                         GAPS_MAX_PALAVRAS_CHAVE);
+    if (n_palavras < 0) {
+        n_palavras = 0;
+    }
     nova->keyword_count = (unsigned int)n_palavras;
     for (i = 0; i < nova->keyword_count; i++) {
-        snprintf(nova->keywords[i], sizeof nova->keywords[i], "%s",
+        /* Cada palavra-chave ocupa no maximo 63 bytes mais o NUL. */
+        snprintf(nova->keywords[i], sizeof nova->keywords[i], "%.63s",
                  palavras[i]);
     }
     nova->times_asked = 1;
@@ -261,33 +400,110 @@ int gaps_register(KnowledgeGaps *g, const char *question,
 
 /* ---------- Resolucao ---------- */
 
+/* A lacuna so e coberta quando o mesmo fato contem todas as palavras-chave
+ * da pergunta, na mesma ordem em que foram perguntadas. Isso evita que
+ * sujeito e objeto invertidos sejam tratados como a mesma relacao. */
+static int fato_cobre_lacuna(const KnowledgeGap *lacuna,
+                             const char *subject, const char *object)
+{
+    char texto_fato[256];
+    char palavras_fato[GAPS_MAX_PALAVRAS_CHAVE][64];
+    int n_palavras_fato;
+    unsigned int i;
+    int j;
+    int proxima_posicao = 0;
+
+    if (lacuna == NULL || subject == NULL || object == NULL ||
+        lacuna->keyword_count == 0) {
+        return 0;
+    }
+    snprintf(texto_fato, sizeof texto_fato, "%.127s %.127s", subject,
+             object);
+    n_palavras_fato = extrair_palavras_chave(
+        texto_fato, palavras_fato, GAPS_MAX_PALAVRAS_CHAVE);
+    if (n_palavras_fato < 0) {
+        return 0;
+    }
+    for (i = 0; i < lacuna->keyword_count; i++) {
+        int encontrou = 0;
+
+        for (j = proxima_posicao; j < n_palavras_fato; j++) {
+            if (strcmp(lacuna->keywords[i], palavras_fato[j]) == 0) {
+                encontrou = 1;
+                proxima_posicao = j + 1;
+                break;
+            }
+        }
+        if (!encontrou) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 int gaps_check_fact(KnowledgeGaps *g, const char *subject,
                     const char *relation, const char *object,
                     IntentionManager *im)
 {
     unsigned int i = 0;
-    unsigned int j = 0;
     int resolvidas = 0;
 
-    (void)relation; /* a relacao nao decide a resolucao; sujeito/objeto sim */
+    (void)relation; /* a cobertura usa o conteudo completo sujeito+objeto */
     if (g == NULL || subject == NULL || object == NULL) {
         return 0;
     }
     for (i = 0; i < g->count; i++) {
         KnowledgeGap *lacuna = &g->items[i];
-        int bateu = 0;
 
         if (lacuna->resolved) {
             continue;
         }
-        for (j = 0; j < lacuna->keyword_count; j++) {
-            if (strcmp(lacuna->keywords[j], subject) == 0 ||
-                strcmp(lacuna->keywords[j], object) == 0) {
-                bateu = 1;
-                break;
-            }
+        if (lacuna->expected_type != SEMANTIC_ENTITY_UNKNOWN) {
+            continue;
         }
-        if (!bateu) {
+        if (!fato_cobre_lacuna(lacuna, subject, object)) {
+            continue;
+        }
+        lacuna->resolved = 1;
+        if (im != NULL && lacuna->intention_id != 0) {
+            intention_complete(im, lacuna->intention_id);
+        }
+        resolvidas++;
+    }
+    return resolvidas;
+}
+
+int gaps_check_typed_fact_pair(KnowledgeGaps *g,
+                               const char *context_subject,
+                               const char *context_relation,
+                               const char *context_object,
+                               SemanticEntityType context_type,
+                               const char *answer_subject,
+                               const char *answer_relation,
+                               SemanticEntityType answer_type,
+                               IntentionManager *im)
+{
+    unsigned int i;
+    int resolvidas = 0;
+
+    if (g == NULL || context_subject == NULL || context_relation == NULL ||
+        context_object == NULL || answer_subject == NULL ||
+        answer_relation == NULL ||
+        strcmp(context_relation, "de") != 0 ||
+        strcmp(answer_relation, "é") != 0 ||
+        strcmp(context_subject, answer_subject) != 0 ||
+        answer_type == SEMANTIC_ENTITY_UNKNOWN) {
+        return 0;
+    }
+    for (i = 0; i < g->count; i++) {
+        KnowledgeGap *lacuna = &g->items[i];
+
+        if (lacuna->resolved ||
+            lacuna->expected_type == SEMANTIC_ENTITY_UNKNOWN ||
+            lacuna->expected_type != answer_type ||
+            (lacuna->expected_context_type != SEMANTIC_ENTITY_UNKNOWN &&
+             lacuna->expected_context_type != context_type) ||
+            !fato_cobre_lacuna(lacuna, context_subject, context_object)) {
             continue;
         }
         lacuna->resolved = 1;

@@ -13,9 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "cognition/reasoning.h"
 #include "communication/input.h"
 #include "communication/output.h"
+#include "communication/dialogue.h"
 #include "core/brain.h"
 #include "language/lexical_network.h"
 #include "learning/autonomous_learning.h"
@@ -37,28 +37,6 @@ static void ensinar_conhecimento_inicial(Brain *brain)
 
     for (i = 0; licoes[i] != NULL; i++) {
         brain_learn_text(brain, licoes[i], 1);
-    }
-}
-
-/* Monta a lista de fatos conhecidos ("sujeito relacao objeto. ..."). */
-static void montar_fatos(Brain *brain, char *fatos, size_t fatos_tamanho)
-{
-    unsigned int i = 0;
-
-    fatos[0] = '\0';
-    if (brain->semmem == NULL) {
-        return;
-    }
-    for (i = 0; i < brain->semmem->count; i++) {
-        const Fact *fato = &brain->semmem->facts[i];
-        char pedaco[192];
-        size_t usado = strlen(fatos);
-
-        snprintf(pedaco, sizeof pedaco, "%s %s %s. ", fato->subject,
-                 fato->relation, fato->object);
-        if (usado + strlen(pedaco) + 1 < fatos_tamanho) {
-            strcat(fatos, pedaco);
-        }
     }
 }
 
@@ -153,21 +131,11 @@ static void parsear_args_treino(char *tokens[], int ntok,
 /* /pensar: resolve a pergunta com raciocinio sobre os fatos conhecidos. */
 static void comando_pensar(Brain *brain, const char *pergunta)
 {
-    char fatos[2048];
-    char conclusao[1024];
-    float confianca = 0.0f;
-    int sabe = 0;
+    char resposta[1024];
 
-    montar_fatos(brain, fatos, sizeof fatos);
-    if (!reasoning_solve(pergunta, fatos, conclusao, (int)sizeof conclusao,
-                         &confianca, &sabe) ||
-        !sabe) {
-        output_print("Não sei responder isso ainda, Senhor.");
-        return;
-    }
-    printf("Cérebro: Senhor, com base no que sei (confiança %.0f%%): %s\n",
-           (double)(confianca * 100.0f), conclusao);
-    fflush(stdout);
+    (void)dialogue_reasoning_respond(brain, pergunta, resposta,
+                                     sizeof resposta);
+    output_print(resposta);
 }
 
 int main(int argc, char **argv)
@@ -184,7 +152,8 @@ int main(int argc, char **argv)
     unsigned int max_etapas_treinar = 0;
     unsigned int max_etapas_retomar = 0;
     Brain *brain = NULL;
-    char linha[1024];
+    char *linha = NULL;
+    size_t linha_capacidade = 0;
     char resposta[1024];
     int i = 0;
 
@@ -349,7 +318,7 @@ int main(int argc, char **argv)
     while (1) {
         printf("Você: ");
         fflush(stdout);
-        if (!input_read_line(linha, sizeof linha)) {
+        if (!input_read_line(&linha, &linha_capacidade)) {
             break; /* EOF (Ctrl+D) encerra como /sair */
         }
         if (linha[0] == '\0') {
@@ -490,12 +459,22 @@ int main(int argc, char **argv)
             if (texto[0] == '\0') {
                 output_print_status("Uso: /aprender <texto>");
             } else {
+                AutoLearnStats stats;
                 int resolvidas = 0;
 
-                brain_learn_text(brain, texto, 1);
-                resolvidas = auto_check_gaps_for_text(brain, texto);
+                auto_stats_init(&stats);
+                if (!auto_learn_text(brain, texto, &stats)) {
+                    output_print("Não consegui aprender esse texto, Senhor.");
+                    continue;
+                }
+                resolvidas = (int)stats.lacunas_resolvidas;
                 output_print("Aprendido, Senhor. Vou guardar isso na "
                              "memória.");
+                if (stats.parou_por_limite) {
+                    printf("[aprendizado] Parei por limite de segurança: %s\n",
+                           stats.motivo_limite);
+                    fflush(stdout);
+                }
                 if (resolvidas > 0) {
                     printf("[curiosidade] Isso respondeu %d lacuna%s "
                            "aberta%s. Agora sei responder!\n",
@@ -529,6 +508,7 @@ int main(int argc, char **argv)
     }
 
     output_print_status("Até logo, Senhor.");
+    free(linha);
     brain_destroy(brain);
     return 0;
 }

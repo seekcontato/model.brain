@@ -4,6 +4,8 @@
 #include "learning/autonomous_learning.h"
 
 #include "language/semantic_network.h"
+#include "language/text_polarity.h"
+#include "language/utf8_util.h"
 #include "learning/knowledge_gap.h"
 #include "memory/episodic_memory.h"
 #include "memory/semantic_memory.h"
@@ -11,6 +13,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -62,7 +65,7 @@ static void cortar_utf8_incompleto(char *s)
     }
 }
 
-/* Divide a frase em palavras minusculas (ate max_tokens).
+/* Divide a frase em palavras (ASCII em minusculas; bytes UTF-8 preservados).
  * Devolve a quantidade. */
 int auto_tokenizar(const char *frase, char tokens[][64], int max_tokens)
 {
@@ -103,6 +106,14 @@ int auto_tokenizar(const char *frase, char tokens[][64], int max_tokens)
         }
     }
     return total;
+}
+
+/* O extrator atual nao representa polaridade. Qualquer marcador lexical
+ * conhecido impede, conservadoramente, extração afirmativa e fechamento de
+ * lacunas. */
+int auto_frase_contem_negacao(const char *frase)
+{
+    return language_text_has_negation_marker(frase);
 }
 
 /* 1 se a palavra e um artigo. */
@@ -184,6 +195,127 @@ static void juntar_tokens(char tokens[][64], int inicio, int fim,
     cortar_utf8_incompleto(dst);
 }
 
+/* As siglas só viram aliases por uma declaração afirmativa exata. A forma
+ * aceita é um token de alias, “é sigla de” e um nome de destino de 1–2 tokens. */
+static int extrair_fato_sigla_de(const char *frase, char tokens[][64],
+                                 int ntok, int interrogativa, AutoFato *fato)
+{
+    size_t tamanho_objeto = 0;
+
+    if (frase == NULL || tokens == NULL || fato == NULL || interrogativa ||
+        (ntok != 5 && ntok != 6) || eh_artigo(tokens[0]) ||
+        utf8_casecmp(tokens[1], "é") != 0 ||
+        strcmp(tokens[2], "sigla") != 0 || strcmp(tokens[3], "de") != 0) {
+        return 0;
+    }
+    /* auto_tokenizar limita cada palavra a 63 bytes; rejeita entrada que
+     * pudesse ter sido truncada antes de reconhecer a relação. */
+    {
+        const unsigned char *p = (const unsigned char *)frase;
+        size_t tamanho_palavra = 0;
+
+        while (*p != '\0') {
+            if (eh_letra_palavra(*p)) {
+                tamanho_palavra++;
+                if (tamanho_palavra >= sizeof tokens[0]) {
+                    return 0;
+                }
+            } else {
+                tamanho_palavra = 0;
+            }
+            p++;
+        }
+    }
+    tamanho_objeto = strlen(tokens[4]);
+    if (ntok == 6) {
+        tamanho_objeto += 1 + strlen(tokens[5]);
+    }
+    if (strlen(tokens[0]) >= sizeof fato->subject ||
+        tamanho_objeto >= sizeof fato->object) {
+        return 0;
+    }
+    memcpy(fato->subject, tokens[0], strlen(tokens[0]) + 1);
+    snprintf(fato->relation, sizeof fato->relation, "%s",
+             SEMANTIC_RELATION_COUNTRY_ALIAS);
+    juntar_tokens(tokens, 4, ntok, fato->object, sizeof fato->object);
+    fato->subject_type = SEMANTIC_ENTITY_UNKNOWN;
+    return fato->subject[0] != '\0' && fato->object[0] != '\0';
+}
+
+/* Estrutura sintática mínima do sujeito de uma declaração tipada. Mantém a
+ * forma simples e aceita os padrões bare de dois tokens ou "X de Y"; não
+ * consulta nome, capitalização ou léxico. */
+static int inicio_sujeito_tipavel(char tokens[][64], int limite,
+                                  int *inicio, int *composto)
+{
+    int primeiro = 0;
+
+    if (inicio != NULL) {
+        *inicio = 0;
+    }
+    if (composto != NULL) {
+        *composto = 0;
+    }
+    if (tokens == NULL || inicio == NULL || composto == NULL || limite <= 0) {
+        return 0;
+    }
+    while (primeiro < limite && eh_artigo(tokens[primeiro])) {
+        primeiro++;
+    }
+    if (limite - primeiro == 1 &&
+        strlen(tokens[primeiro]) < sizeof tokens[primeiro] - 1) {
+        *inicio = primeiro;
+        return 1;
+    }
+    /* Uma declaração direta pode tipar um nome bare de dois tokens, como
+     * "Buenos Aires". Exige exatamente os dois tokens e não remove artigo. */
+    if (primeiro == 0 && limite == 2 && !eh_artigo(tokens[0]) &&
+        !eh_artigo(tokens[1]) && !eh_preposicao_de(tokens[0]) &&
+        !eh_preposicao_de(tokens[1]) &&
+        strlen(tokens[0]) < sizeof tokens[0] - 1 &&
+        strlen(tokens[1]) < sizeof tokens[1] - 1 &&
+        strlen(tokens[0]) + 1 + strlen(tokens[1]) <
+            sizeof ((AutoFato *)0)->subject) {
+        *inicio = 0;
+        *composto = 1;
+        return 1;
+    }
+    /* Evita que o "de" interno de Rio de Janeiro também seja extraído como
+     * relação (rio, de, janeiro). Frases com artigo, cláusula ou outra forma
+     * composta seguem Unknown até haver parser sintático mais amplo. */
+    if (primeiro == 0 && limite == 3 &&
+        strcmp(tokens[1], "de") == 0 && !eh_artigo(tokens[0]) &&
+        !eh_artigo(tokens[2]) &&
+        strlen(tokens[0]) < sizeof tokens[0] - 1 &&
+        strlen(tokens[2]) < sizeof tokens[2] - 1 &&
+        strlen(tokens[0]) + 1 + strlen(tokens[1]) + 1 +
+                strlen(tokens[2]) < sizeof ((AutoFato *)0)->subject) {
+        *inicio = 0;
+        *composto = 1;
+        return 1;
+    }
+    return 0;
+}
+
+/* Reconhece somente declarações afirmativas, exatas e sem inferência lexical. */
+static SemanticEntityType tipo_declarado(const char *relation,
+                                        const char *object)
+{
+    if (relation == NULL || object == NULL ||
+        utf8_casecmp(relation, "é") != 0) {
+        return SEMANTIC_ENTITY_UNKNOWN;
+    }
+    if (utf8_casecmp(object, "cidade") == 0 ||
+        utf8_casecmp(object, "uma cidade") == 0) {
+        return SEMANTIC_ENTITY_CITY;
+    }
+    if (utf8_casecmp(object, "país") == 0 ||
+        utf8_casecmp(object, "um país") == 0) {
+        return SEMANTIC_ENTITY_COUNTRY;
+    }
+    return SEMANTIC_ENTITY_UNKNOWN;
+}
+
 /* ---------- Extracao de fatos ---------- */
 
 /* Primeiro token antes de limite que nao e artigo; "" se nao houver. */
@@ -213,34 +345,101 @@ int auto_extrair_fatos(const char *frase, AutoFato *fatos,
     int conector = -1;
     int total = 0;
     int i = 0;
+    int interrogativa = 0;
+    int inicio_sujeito = 0;
+    int sujeito_tipavel = 0;
+    int sujeito_composto_tipado = 0;
 
     if (frase == NULL || fatos == NULL || max_fatos <= 0) {
+        return 0;
+    }
+    /* A pergunta continua extraível para o diálogo, mas não recebe tipo. */
+    interrogativa = strchr(frase, '?') != NULL;
+    if (auto_frase_contem_negacao(frase)) {
         return 0;
     }
     ntok = auto_tokenizar(frase, tokens, 32);
     if (ntok < 3) {
         return 0;
     }
+    if (!interrogativa && max_fatos >= 1 &&
+        extrair_fato_sigla_de(frase, tokens, ntok, interrogativa, &fatos[0])) {
+        return 1;
+    }
+    /* Relação estrutural explicitamente transitiva: "X faz parte de Y".
+     * Aceita a forma plural e contrações (do/da/dos/das); não transforma
+     * o "de" genérico em transitivo. */
+    for (i = 1; i + 3 < ntok; i++) {
+        int inicio_sujeito = 0;
+        int inicio_objeto = i + 3;
+        const char *verbo = tokens[i];
+
+        if ((strcmp(verbo, "faz") != 0 && strcmp(verbo, "fazem") != 0) ||
+            strcmp(tokens[i + 1], "parte") != 0 ||
+            !eh_preposicao_de(tokens[i + 2])) {
+            continue;
+        }
+        while (inicio_sujeito < i && eh_artigo(tokens[inicio_sujeito])) {
+            inicio_sujeito++;
+        }
+        while (inicio_objeto < ntok && eh_artigo(tokens[inicio_objeto])) {
+            inicio_objeto++;
+        }
+        if (inicio_sujeito >= i || inicio_objeto >= ntok ||
+            max_fatos < 1) {
+            return 0;
+        }
+        juntar_tokens(tokens, inicio_sujeito, i, fatos[0].subject,
+                      sizeof fatos[0].subject);
+        juntar_tokens(tokens, inicio_objeto, ntok, fatos[0].object,
+                      sizeof fatos[0].object);
+        snprintf(fatos[0].relation, sizeof fatos[0].relation,
+                 "faz parte de");
+        fatos[0].subject_type = SEMANTIC_ENTITY_UNKNOWN;
+        if (fatos[0].subject[0] != '\0' && fatos[0].object[0] != '\0') {
+            return 1;
+        }
+        return 0;
+    }
     for (i = 0; i < ntok; i++) {
-        if (strcmp(tokens[i], "é") == 0 || strcmp(tokens[i], "são") == 0) {
+        if (utf8_casecmp(tokens[i], "é") == 0 ||
+            utf8_casecmp(tokens[i], "são") == 0) {
             conector = i;
             break;
         }
     }
     if (conector > 0 && conector < ntok - 1) {
-        primeiro_sujeito(tokens, conector, fatos[total].subject,
-                         sizeof fatos[total].subject);
         juntar_tokens(tokens, conector + 1, ntok, fatos[total].object,
                       sizeof fatos[total].object);
         snprintf(fatos[total].relation, sizeof fatos[total].relation,
                  "%s", tokens[conector]);
+        {
+            SemanticEntityType tipo = tipo_declarado(
+                fatos[total].relation, fatos[total].object);
+
+            sujeito_tipavel = tipo != SEMANTIC_ENTITY_UNKNOWN &&
+                inicio_sujeito_tipavel(tokens, conector, &inicio_sujeito,
+                                       &sujeito_composto_tipado);
+            if (sujeito_tipavel) {
+                juntar_tokens(tokens, inicio_sujeito, conector,
+                              fatos[total].subject,
+                              sizeof fatos[total].subject);
+            } else {
+                primeiro_sujeito(tokens, conector, fatos[total].subject,
+                                 sizeof fatos[total].subject);
+            }
+            fatos[total].subject_type =
+                !interrogativa && sujeito_tipavel
+                    ? tipo
+                    : SEMANTIC_ENTITY_UNKNOWN;
+        }
         if (fatos[total].subject[0] != '\0' &&
             fatos[total].object[0] != '\0') {
             total++;
         }
         /* Fato "X de Y" quando o "de" aparece antes do conector:
          * "A capital da França é Paris" -> (capital, de, frança). */
-        if (total < max_fatos) {
+        if (total < max_fatos && !sujeito_composto_tipado) {
             for (i = 0; i < conector; i++) {
                 if (!eh_preposicao_de(tokens[i])) {
                     continue;
@@ -259,6 +458,7 @@ int auto_extrair_fatos(const char *frase, AutoFato *fatos,
                     juntar_tokens(tokens, i + 1, conector, de->object,
                                   sizeof de->object);
                     snprintf(de->relation, sizeof de->relation, "de");
+                    de->subject_type = SEMANTIC_ENTITY_UNKNOWN;
                     if (de->subject[0] != '\0' &&
                         de->object[0] != '\0') {
                         total++;
@@ -284,6 +484,7 @@ int auto_extrair_fatos(const char *frase, AutoFato *fatos,
                  tokens[ntok - 1]);
         snprintf(fatos[total].relation, sizeof fatos[total].relation,
                  "de");
+        fatos[total].subject_type = SEMANTIC_ENTITY_UNKNOWN;
         if (fatos[total].subject[0] != '\0' &&
             fatos[total].object[0] != '\0') {
             total++;
@@ -293,50 +494,107 @@ int auto_extrair_fatos(const char *frase, AutoFato *fatos,
     return total;
 }
 
+/* Verifica primeiro os fatos lexicais genéricos. Lacunas tipadas ignoram esse
+ * matcher e só podem fechar com o par relacional da mesma frase. */
+int auto_check_gaps_for_facts(Brain *brain, const AutoFato *fatos,
+                              int n_fatos)
+{
+    int resolvidas = 0;
+    int i;
+
+    if (brain == NULL || brain->gaps == NULL || fatos == NULL ||
+        n_fatos <= 0) {
+        return 0;
+    }
+    for (i = 0; i < n_fatos; i++) {
+        resolvidas += gaps_check_fact(brain->gaps, fatos[i].subject,
+                                      fatos[i].relation, fatos[i].object,
+                                      brain->intentions);
+    }
+    for (i = 0; i < n_fatos; i++) {
+        int j;
+
+        if (strcmp(fatos[i].relation, "de") != 0) {
+            continue;
+        }
+        for (j = 0; j < n_fatos; j++) {
+            SemanticEntityType answer_type;
+            SemanticEntityType context_type;
+
+            if (strcmp(fatos[j].relation, "é") != 0 ||
+                strcmp(fatos[i].subject, fatos[j].subject) != 0) {
+                continue;
+            }
+            answer_type = semmem_entity_type(brain->semmem,
+                                              fatos[j].object);
+            context_type = semmem_entity_type(brain->semmem,
+                                               fatos[i].object);
+            resolvidas += gaps_check_typed_fact_pair(
+                brain->gaps, fatos[i].subject, fatos[i].relation,
+                fatos[i].object, context_type, fatos[j].subject,
+                fatos[j].relation,
+                answer_type, brain->intentions);
+        }
+    }
+    return resolvidas;
+}
+
 /* ---------- Limites de seguranca ---------- */
 
 /* Estimativa de RAM usada pelas estruturas que crescem com o
- * aprendizado (neuronios, sinapses, lexico, fatos, episodios,
- * associacoes, conceitos, relacoes e experiencias). */
-static double estimar_ram_mb(const Brain *brain, unsigned int neuronios,
-                             unsigned int sinapses)
+ * aprendizado, incluindo os mapeamentos persistentes token-neuronio. */
+static double estimar_ram_mb(const Brain *brain, size_t neuronios,
+                             size_t sinapses, size_t bindings)
 {
     size_t bytes = 0;
 
-    bytes += (size_t)neuronios * sizeof(Neuron);
-    bytes += (size_t)sinapses * sizeof(Synapse);
+    bytes += neuronios * sizeof(Neuron);
+    bytes += sinapses * sizeof(Synapse);
     bytes += (size_t)lexicon_count(brain->lexicon) * sizeof(WordEntry);
     bytes += (size_t)semmem_count(brain->semmem) * sizeof(Fact);
     bytes += (size_t)episodic_count(brain->episodic) * sizeof(Episode);
     bytes += (size_t)assoc_count(brain->assoc) * sizeof(Association);
     bytes += (size_t)semnet_concept_count(brain->semnet) * sizeof(Concept);
-    bytes += (size_t)semnet_relation_count(brain->semnet) *
-             sizeof(Relation);
+    bytes += (size_t)semnet_relation_count(brain->semnet) * sizeof(Relation);
     bytes += (size_t)experience_count(brain->experiences) * 300;
+    bytes += bindings * sizeof(TokenBinding);
     return (double)bytes / (1024.0 * 1024.0);
 }
 
-int auto_limites_ok(const Brain *brain, char *motivo, size_t motivo_tamanho)
+int auto_limites_crescimento_ok_locked(const Brain *brain,
+                                      unsigned int novos_neuronios,
+                                      unsigned int novas_sinapses,
+                                      unsigned int novos_bindings,
+                                      char *motivo, size_t motivo_tamanho)
 {
     const NeuralRegion *regioes[4];
-    unsigned int neuronios = 0;
-    unsigned int sinapses = 0;
-    double ram_mb = 0.0;
-    int r = 0;
+    size_t neuronios = 0;
+    size_t sinapses = 0;
+    size_t bindings = 0;
+    double ram_mb;
+    int r;
 
     if (motivo != NULL && motivo_tamanho > 0) {
         motivo[0] = '\0';
     }
     if (brain == NULL) {
-        if (motivo != NULL) {
+        if (motivo != NULL && motivo_tamanho > 0) {
             snprintf(motivo, motivo_tamanho, "cérebro nulo");
         }
         return 0;
     }
     if (!brain->permissions.allow_learning) {
-        if (motivo != NULL) {
+        if (motivo != NULL && motivo_tamanho > 0) {
             snprintf(motivo, motivo_tamanho,
                      "aprendizado desativado nas permissões");
+        }
+        return 0;
+    }
+    if ((novos_neuronios > 0 || novas_sinapses > 0 || novos_bindings > 0) &&
+        !permissions_check_growth(&brain->permissions)) {
+        if (motivo != NULL && motivo_tamanho > 0) {
+            snprintf(motivo, motivo_tamanho,
+                     "crescimento neural desativado nas permissões");
         }
         return 0;
     }
@@ -346,29 +604,43 @@ int auto_limites_ok(const Brain *brain, char *motivo, size_t motivo_tamanho)
     regioes[3] = brain->adaptive;
     for (r = 0; r < 4; r++) {
         if (regioes[r] != NULL) {
-            neuronios += region_total_neurons(regioes[r]);
-            sinapses += region_total_synapses(regioes[r]);
+            neuronios += (size_t)region_total_neurons(regioes[r]);
+            sinapses += (size_t)region_total_synapses(regioes[r]);
         }
     }
-    if (!limits_check_neurons(&brain->limits, neuronios)) {
-        if (motivo != NULL) {
+    bindings = brain->learning != NULL
+                   ? (size_t)brain->learning->binding_count
+                   : 0;
+    if ((size_t)novos_neuronios > SIZE_MAX - neuronios ||
+        (size_t)novas_sinapses > SIZE_MAX - sinapses ||
+        (size_t)novos_bindings > SIZE_MAX - bindings) {
+        if (motivo != NULL && motivo_tamanho > 0) {
+            snprintf(motivo, motivo_tamanho, "crescimento excede os limites");
+        }
+        return 0;
+    }
+    neuronios += (size_t)novos_neuronios;
+    sinapses += (size_t)novas_sinapses;
+    bindings += (size_t)novos_bindings;
+    if (neuronios > brain->limits.max_neurons) {
+        if (motivo != NULL && motivo_tamanho > 0) {
             snprintf(motivo, motivo_tamanho,
-                     "limite de neurônios atingido (%u de %u)",
+                     "limite de neurônios atingido (%zu de %u)",
                      neuronios, brain->limits.max_neurons);
         }
         return 0;
     }
-    if (!limits_check_synapses(&brain->limits, sinapses)) {
-        if (motivo != NULL) {
+    if (sinapses > brain->limits.max_synapses) {
+        if (motivo != NULL && motivo_tamanho > 0) {
             snprintf(motivo, motivo_tamanho,
-                     "limite de sinapses atingido (%u de %u)",
+                     "limite de sinapses atingido (%zu de %u)",
                      sinapses, brain->limits.max_synapses);
         }
         return 0;
     }
-    ram_mb = estimar_ram_mb(brain, neuronios, sinapses);
+    ram_mb = estimar_ram_mb(brain, neuronios, sinapses, bindings);
     if (ram_mb >= (double)brain->limits.max_ram_mb) {
-        if (motivo != NULL) {
+        if (motivo != NULL && motivo_tamanho > 0) {
             snprintf(motivo, motivo_tamanho,
                      "limite de RAM estimado atingido (%.1f MB de %u MB)",
                      ram_mb, brain->limits.max_ram_mb);
@@ -376,6 +648,34 @@ int auto_limites_ok(const Brain *brain, char *motivo, size_t motivo_tamanho)
         return 0;
     }
     return 1;
+}
+
+int auto_limites_crescimento_ok(const Brain *brain,
+                                unsigned int novos_neuronios,
+                                unsigned int novas_sinapses,
+                                unsigned int novos_bindings,
+                                char *motivo, size_t motivo_tamanho)
+{
+    Brain *mutavel = (Brain *)brain;
+    int ok = 0;
+
+    if (brain == NULL) {
+        return auto_limites_crescimento_ok_locked(
+            NULL, novos_neuronios, novas_sinapses, novos_bindings,
+            motivo, motivo_tamanho);
+    }
+    pthread_mutex_lock(&mutavel->lock);
+    ok = auto_limites_crescimento_ok_locked(
+        brain, novos_neuronios, novas_sinapses, novos_bindings,
+        motivo, motivo_tamanho);
+    pthread_mutex_unlock(&mutavel->lock);
+    return ok;
+}
+
+int auto_limites_ok(const Brain *brain, char *motivo, size_t motivo_tamanho)
+{
+    return auto_limites_crescimento_ok(brain, 0, 0, 0, motivo,
+                                       motivo_tamanho);
 }
 
 /* ---------- Leitura frase por frase ---------- */
@@ -541,8 +841,10 @@ void auto_associar_frase_contando(Brain *brain, const char *frase,
     if (brain == NULL || frase == NULL) {
         return;
     }
+    pthread_mutex_lock(&brain->lock);
     ntok = auto_tokenizar(frase, tokens, 32);
     associar_conceitos(brain, tokens, ntok, novas, reforcadas);
+    pthread_mutex_unlock(&brain->lock);
 }
 
 /* Contexto do callback de aprendizado (/ler): cerebro + estatisticas. */
@@ -561,15 +863,13 @@ static int aprender_frase_cb(const char *frase, void *ctx)
     AutoLearnStats *stats = ap->stats;
     AutoFato fatos[2];
     int n_fatos = 0;
-    int i = 0;
 
     n_fatos = auto_extrair_fatos(frase, fatos, 2);
     if (ap->somente_lacunas) {
-        for (i = 0; i < n_fatos; i++) {
-            int resolvidas = gaps_check_fact(brain->gaps, fatos[i].subject,
-                                            fatos[i].relation,
-                                            fatos[i].object,
-                                            brain->intentions);
+        if (!auto_frase_contem_negacao(frase) &&
+            strchr(frase, '?') == NULL) {
+            int resolvidas = auto_check_gaps_for_facts(brain, fatos,
+                                                        n_fatos);
             if (resolvidas > 0) {
                 stats->lacunas_resolvidas += (unsigned int)resolvidas;
             }
@@ -583,32 +883,14 @@ static int aprender_frase_cb(const char *frase, void *ctx)
         stats->parou_por_limite = 1;
         return 0;
     }
-    /* (a) palavras novas no lexico (Alfabeto Breg), episodio,
-     * fato "X e Y" e o resto do aprendizado de texto existente. */
+    /* (a) palavras novas no lexico, episodios e fatos semanticos
+     * reconhecidos pelo aprendizado central. */
     brain_learn_text(brain, frase, 1);
-    /* (b) fatos "X sao Y" e "X de Y" (o "X e Y" ja entrou acima). */
-    for (i = 0; i < n_fatos; i++) {
-        if (strcmp(fatos[i].relation, "são") == 0) {
-            semmem_add_fact(brain->semmem, fatos[i].subject, "são",
-                            fatos[i].object, 0.9f);
-            semnet_add_relation(brain->semnet, fatos[i].subject,
-                                fatos[i].object, REL_IS_A, 0.9f);
-        } else if (strcmp(fatos[i].relation, "de") == 0) {
-            semmem_add_fact(brain->semmem, fatos[i].subject, "de",
-                            fatos[i].object, 0.9f);
-            semnet_add_relation(brain->semnet, fatos[i].subject,
-                                fatos[i].object, REL_PART_OF, 0.9f);
-        }
-        /* (c) curiosidade: o fato pode responder uma lacuna aberta. */
-        {
-            int resolvidas = gaps_check_fact(brain->gaps,
-                                             fatos[i].subject,
-                                             fatos[i].relation,
-                                             fatos[i].object,
-                                             brain->intentions);
-            if (resolvidas > 0) {
-                stats->lacunas_resolvidas += (unsigned int)resolvidas;
-            }
+    /* (b) curiosidade: cada fato extraido pode responder uma lacuna. */
+    if (!auto_frase_contem_negacao(frase) && strchr(frase, '?') == NULL) {
+        int resolvidas = auto_check_gaps_for_facts(brain, fatos, n_fatos);
+        if (resolvidas > 0) {
+            stats->lacunas_resolvidas += (unsigned int)resolvidas;
         }
     }
     /* (d) associacoes entre os conceitos da frase. */
@@ -654,7 +936,17 @@ static void alimentar_leitor(LeitorFrases *leitor, const char *texto,
     for (i = 0; i < tamanho; i++) {
         char c = texto[i];
 
-        if (c == '.' || c == '!' || c == '?' || c == '\n') {
+        if (c == '.' || c == '!' || c == '?' || c == ';' || c == '\n') {
+            /* Não descarte a marca interrogativa: sem ela, "X é uma cidade?"
+             * chegaria ao extrator como declaração. Em frase no limite do
+             * buffer, substitua o último byte para continuar fail-closed. */
+            if (c == '?' && leitor->n > 0) {
+                if (leitor->n + 1 < sizeof leitor->frase) {
+                    leitor->frase[leitor->n++] = c;
+                } else {
+                    leitor->frase[leitor->n - 1] = c;
+                }
+            }
             descarregar_frase(leitor);
         } else if (leitor->n + 1 < sizeof leitor->frase) {
             leitor->frase[leitor->n++] = c;

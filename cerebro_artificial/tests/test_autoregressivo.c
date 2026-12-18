@@ -25,6 +25,7 @@
 #include "storage/checkpoint.h"
 #include "storage/neural_storage.h"
 #include "storage/vocabulary_storage.h"
+#include "legacy_network_fixture.h"
 
 static unsigned int testes_passaram = 0;
 static unsigned int testes_total = 0;
@@ -56,8 +57,9 @@ static void caminho_teste(char *dst, size_t dst_size, const char *nome)
 static void remover_diretorio_teste(const char *dir)
 {
     static const char *arquivos[] = {
-        "networks.bin", "vocabulary.txt", "facts.txt", "episodes.txt",
-        "concepts.txt", "relations.txt", "brain.json", NULL
+        "networks.bin", "adaptive_network.bin", "token_bindings.txt",
+        "vocabulary.txt", "facts.txt", "episodes.txt", "concepts.txt",
+        "relations.txt", "brain.json", NULL
     };
     int i = 0;
 
@@ -127,7 +129,8 @@ static void teste_reparo_fato_malformado(void)
     char resposta[1024];
     int soube = 0;
 
-    TESTE(NEURAL_STORAGE_VERSION == 1);
+    TESTE(NEURAL_STORAGE_VERSION == 2);
+    TESTE(NEURAL_STORAGE_LEGACY_VERSION == 1);
     TESTE(b != NULL);
     if (b == NULL) {
         return;
@@ -139,15 +142,16 @@ static void teste_reparo_fato_malformado(void)
         brain_destroy(b);
         return;
     }
-    /* Aprende as frases para gerar networks.bin e vocabulary.txt no
-     * formato v1; os fatos serao escritos a mao, com o bug antigo. */
+    /* Aprende as frases para gerar networks.bin como fixture v1 real e
+     * vocabulary.txt; os fatos serao escritos a mao, com o bug antigo. */
     brain_learn_text(b, "Funcionar é processar palavras para gerar respostas.",
                      1);
     brain_learn_text(b, "A capital da França é Paris", 1);
     brain_tick(b);
     brain_tick(b);
     snprintf(caminho, sizeof caminho, "%.1000s/networks.bin", dir);
-    TESTE(neural_storage_save(b->linguistic->networks[0], caminho) == 1);
+    TESTE(test_write_legacy_network_v1(b->linguistic->networks[0],
+                                       caminho) == 1);
     snprintf(caminho, sizeof caminho, "%.1000s/vocabulary.txt", dir);
     TESTE(vocabulary_storage_save(b->lexicon, caminho) == 1);
     /* facts.txt com o fato MALFORMADO da versao antiga: so a ultima
@@ -272,6 +276,8 @@ static void teste_trigrama(void)
 static void teste_radical_abreviacoes(void)
 {
     char expandida[256];
+    char texto_longo[1025];
+    char saida_longa[1024];
 
     TESTE(morph_mesmo_radical("funcionar", "funciona") == 1);
     TESTE(morph_mesmo_radical("funciono", "funcionar") == 1);
@@ -324,6 +330,17 @@ static void teste_radical_abreviacoes(void)
     morph_expandir_abreviacoes("o gato dorme", expandida,
                                sizeof expandida);
     TESTE(strcmp(expandida, "o gato dorme") == 0);
+
+    /* Se o buffer termina no primeiro byte de um acento, ele deve
+     * recuar até a fronteira anterior em vez de emitir UTF-8 inválido. */
+    memset(texto_longo, 'a', 1022);
+    memcpy(texto_longo + 1022, "\xC3\xA9", 2);
+    texto_longo[1024] = '\0';
+    morph_expandir_abreviacoes(texto_longo, saida_longa,
+                               sizeof saida_longa);
+    TESTE(strlen(saida_longa) == 1022);
+    TESTE(memcmp(saida_longa, texto_longo, 1022) == 0);
+    TESTE(saida_longa[1022] == '\0');
 }
 
 /* ---------- "como vc funcionar" e "os gatos dormem" no chat ---------- */
@@ -383,6 +400,8 @@ static void teste_autorregressivo_primeiro(void)
     }
     brain_learn_text(b, "o gato dorme no sofá.", 0);
     brain_learn_text(b, "o cachorro come ração.", 0);
+    brain_learn_text(b, "França é um país", 1);
+    brain_learn_text(b, "Paris é uma cidade", 1);
     brain_learn_text(b, "A capital da França é Paris", 1);
     /* Pergunta sem lembranca forte: a resposta e GERADA com as
      * palavras aprendidas — nao e a copia literal de nenhuma
@@ -392,12 +411,12 @@ static void teste_autorregressivo_primeiro(void)
     TESTE(soube == 1);
     TESTE(strstr(resposta, "sofá") != NULL);
     TESTE(resposta[0] == 'G'); /* gerada ("Gato..."), nao lembranca */
-    /* Fato seco continua respondendo "paris" (geracao guiada pela
-     * lembranca; se a geracao falhasse, o fallback responderia). */
+    /* A consulta estrita responde com o fato aprendido porque o país
+     * consultado e a cidade candidata têm tipos explícitos. */
     soube = brain_respond(b, "qual é a capital da frança?", resposta,
                           sizeof resposta);
     TESTE(soube == 1);
-    TESTE(strstr(resposta, "paris") != NULL);
+    TESTE(strstr(resposta, "Paris") != NULL);
     /* Pergunta impossivel continua "nao sei" + lacuna. */
     soube = brain_respond(b, "qual é a capital do japão?", resposta,
                           sizeof resposta);

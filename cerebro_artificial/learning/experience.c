@@ -40,7 +40,8 @@ int experience_add(ExperienceLog *log, const char *text, int kind,
 {
     Experience *e;
 
-    if (log == NULL || text == NULL) {
+    if (log == NULL || text == NULL || reward != reward ||
+        strlen(text) >= sizeof e->text) {
         return 0;
     }
     if (log->count >= log->capacity) {

@@ -2,6 +2,7 @@
  * neuronios que disparam juntos fortalecem sua conexao. */
 #include "learning/plasticity.h"
 
+#include <math.h>
 #include <stddef.h>
 
 /* Limita um valor ao intervalo [minimo, maximo]. */
@@ -64,13 +65,14 @@ void plasticity_hebbian(NeuralNetwork *net, unsigned long source_id,
     s->activations++;
 }
 
-/* Aplica plasticidade em toda a rede: pares ativos juntos se fortalecem,
- * pares inativos se enfraquecem levemente. */
+/* Aplica plasticidade em toda a rede: pares ativos juntos respondem ao
+ * sinal da taxa; pares inativos decaem apenas com taxa positiva. */
 void plasticity_apply(NeuralNetwork *net, float learn_rate)
 {
     unsigned int i;
 
-    if (net == NULL || net->synapses == NULL) {
+    if (net == NULL || net->synapses == NULL || learn_rate == 0.0f ||
+        learn_rate != learn_rate) {
         return;
     }
     for (i = 0; i < net->synapse_count; i++) {
@@ -91,11 +93,90 @@ void plasticity_apply(NeuralNetwork *net, float learn_rate)
             /* Dispararam juntos: fortalece (regra de Hebb). */
             delta = learn_rate * origem->activation * destino->activation;
         } else {
-            /* Par inativo: enfraquece levemente (esquecimento). */
+            /* Recompensa positiva: esquecimento leve dos pares inativos.
+             * Recompensa negativa nao fortalece pares nao coativos. */
+            if (learn_rate < 0.0f) {
+                continue;
+            }
             delta = -learn_rate * 0.1f;
         }
         s->strength = limitar(s->strength + delta, 0.0f, 1.0f);
-        s->weight = limitar(s->weight + delta, -1.0f, 1.0f);
+        if (learn_rate < 0.0f) {
+            /* Penalidade reduz a magnitude do peso, independentemente do
+             * sinal, em vez de tornar pesos negativos ainda mais fortes. */
+            if (s->weight > 0.0f) {
+                s->weight = limitar(s->weight + delta, 0.0f, 1.0f);
+            } else if (s->weight < 0.0f) {
+                s->weight = limitar(s->weight - delta, -1.0f, 0.0f);
+            }
+        } else {
+            s->weight = limitar(s->weight + delta, -1.0f, 1.0f);
+        }
         s->activations++;
     }
+}
+
+/* Aplica Hebb apenas às conexoes explicitamente associadas ao conteudo
+ * atual. Diferente da plasticidade global, conexoes fora da lista e pares
+ * nao coativos nao recebem reforco nem decaimento. */
+unsigned int plasticity_apply_associated(NeuralNetwork *net,
+                                         const ContentConnection *connections,
+                                         unsigned int connection_count,
+                                         float learn_rate)
+{
+    unsigned int i;
+    unsigned int applied = 0;
+
+    if (net == NULL || connections == NULL || connection_count == 0 ||
+        learn_rate == 0.0f || !isfinite(learn_rate)) {
+        return 0;
+    }
+    for (i = 0; i < connection_count; i++) {
+        Synapse *synapse;
+        Neuron *source;
+        Neuron *target;
+        float delta;
+        unsigned int j;
+        int duplicate = 0;
+
+        for (j = 0; j < i; j++) {
+            if (connections[j].source_id == connections[i].source_id &&
+                connections[j].target_id == connections[i].target_id) {
+                duplicate = 1;
+                break;
+            }
+        }
+        if (duplicate) {
+            continue;
+        }
+        synapse = buscar_sinapse(net, connections[i].source_id,
+                                 connections[i].target_id);
+        if (synapse == NULL || !synapse->active) {
+            continue;
+        }
+        source = buscar_neuronio(net, connections[i].source_id);
+        target = buscar_neuronio(net, connections[i].target_id);
+        if (source == NULL || target == NULL || source->activation <= 0.5f ||
+            target->activation <= 0.5f) {
+            continue;
+        }
+
+        delta = learn_rate * source->activation * target->activation;
+        synapse->strength = limitar(synapse->strength + delta, 0.0f, 1.0f);
+        if (learn_rate < 0.0f) {
+            if (synapse->weight > 0.0f) {
+                synapse->weight = limitar(synapse->weight + delta,
+                                          0.0f, 1.0f);
+            } else if (synapse->weight < 0.0f) {
+                synapse->weight = limitar(synapse->weight - delta,
+                                          -1.0f, 0.0f);
+            }
+        } else {
+            synapse->weight = limitar(synapse->weight + delta,
+                                      -1.0f, 1.0f);
+        }
+        synapse->activations++;
+        applied++;
+    }
+    return applied;
 }

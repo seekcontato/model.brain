@@ -2,57 +2,11 @@
  * Aprende estruturas de frases do portugues: divide frases em
  * palavras, verifica a estrutura minima e monta frases simples. */
 #include "language/syntax_network.h"
+#include "language/utf8_util.h"
 
 #include <stdio.h>
 #include <string.h>
 
-/* Decodifica um codepoint UTF-8. Devolve os bytes consumidos (>= 1). */
-static int utf8_decode_cp(const char *s, unsigned int *cp) {
-    unsigned char c0 = (unsigned char)s[0];
-    if (c0 < 0x80) {
-        *cp = c0;
-        return 1;
-    }
-    if ((c0 & 0xE0) == 0xC0) {
-        unsigned char c1 = (unsigned char)s[1];
-        if ((c1 & 0xC0) != 0x80) {
-            *cp = c0;
-            return 1;
-        }
-        *cp = ((unsigned int)(c0 & 0x1F) << 6) |
-              (unsigned int)(c1 & 0x3F);
-        return 2;
-    }
-    if ((c0 & 0xF0) == 0xE0) {
-        unsigned char c1 = (unsigned char)s[1];
-        unsigned char c2 = (unsigned char)s[2];
-        if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80) {
-            *cp = c0;
-            return 1;
-        }
-        *cp = ((unsigned int)(c0 & 0x0F) << 12) |
-              ((unsigned int)(c1 & 0x3F) << 6) |
-              (unsigned int)(c2 & 0x3F);
-        return 3;
-    }
-    if ((c0 & 0xF8) == 0xF0) {
-        unsigned char c1 = (unsigned char)s[1];
-        unsigned char c2 = (unsigned char)s[2];
-        unsigned char c3 = (unsigned char)s[3];
-        if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80 ||
-            (c3 & 0xC0) != 0x80) {
-            *cp = c0;
-            return 1;
-        }
-        *cp = ((unsigned int)(c0 & 0x07) << 18) |
-              ((unsigned int)(c1 & 0x3F) << 12) |
-              ((unsigned int)(c2 & 0x3F) << 6) |
-              (unsigned int)(c3 & 0x3F);
-        return 4;
-    }
-    *cp = c0;
-    return 1;
-}
 
 /* 1 se o codepoint e uma letra (a-z, A-Z ou letra acentuada latina). */
 static int cp_is_letter(unsigned int cp) {

@@ -7,24 +7,7 @@
 #include <string.h>
 #include <stdio.h>
 
-/* Copia src para dst em minusculas (apenas ASCII; bytes acentuados
- * UTF-8 passam intactos, o que mantem a comparacao por bytes valida). */
-static void para_minusculas(char *dst, const char *src, size_t dst_size)
-{
-    size_t i;
-
-    if (dst_size == 0) {
-        return;
-    }
-    for (i = 0; src[i] != '\0' && i + 1 < dst_size; i++) {
-        char c = src[i];
-        if (c >= 'A' && c <= 'Z') {
-            c = (char)(c - 'A' + 'a');
-        }
-        dst[i] = c;
-    }
-    dst[i] = '\0';
-}
+#define REASONING_MAX_EVIDENCE_WORDS 512
 
 /* 1 se o byte faz parte de uma palavra (letra ASCII, digito ou byte
  * acentuado UTF-8, que tem o bit alto ligado). */
@@ -42,12 +25,13 @@ static int extrair_palavras(const char *texto, char palavras[][64],
     int total = 0;
     const char *p = texto;
 
-    if (texto == NULL) {
+    if (texto == NULL || palavras == NULL || max_palavras <= 0) {
         return 0;
     }
     while (*p != '\0' && total < max_palavras) {
         char buf[64];
         size_t n = 0;
+        int longa_demais = 0;
 
         while (*p != '\0' && !eh_letra_palavra((unsigned char)*p)) {
             p++;
@@ -55,20 +39,20 @@ static int extrair_palavras(const char *texto, char palavras[][64],
         if (*p == '\0') {
             break;
         }
-        while (*p != '\0' && eh_letra_palavra((unsigned char)*p) &&
-               n + 1 < sizeof buf) {
-            char c = *p;
-            if (c >= 'A' && c <= 'Z') {
-                c = (char)(c - 'A' + 'a');
-            }
-            buf[n++] = c;
-            p++;
-        }
         while (*p != '\0' && eh_letra_palavra((unsigned char)*p)) {
+            char c = *p;
+            if (n + 1 < sizeof buf) {
+                if (c >= 'A' && c <= 'Z') {
+                    c = (char)(c - 'A' + 'a');
+                }
+                buf[n++] = c;
+            } else {
+                longa_demais = 1;
+            }
             p++;
         }
-        buf[n] = '\0';
-        if (n > 0) {
+        if (!longa_demais && n > 0) {
+            buf[n] = '\0';
             snprintf(palavras[total], 64, "%s", buf);
             total++;
         }
@@ -96,6 +80,45 @@ static int eh_palavra_vazia(const char *palavra)
         }
     }
     return 0;
+}
+
+/* Conta palavras relevantes distintas; correspondencia exige token inteiro. */
+static int contar_sobreposicao(char consulta[][64], int n_consulta,
+                               char evidencia[][64], int n_evidencia,
+                               int *total_relevante)
+{
+    int total = 0;
+    int encontro = 0;
+    int i;
+
+    for (i = 0; i < n_consulta; i++) {
+        int j;
+        int repetida = 0;
+
+        if (strlen(consulta[i]) < 3 || eh_palavra_vazia(consulta[i])) {
+            continue;
+        }
+        for (j = 0; j < i; j++) {
+            if (strcmp(consulta[i], consulta[j]) == 0) {
+                repetida = 1;
+                break;
+            }
+        }
+        if (repetida) {
+            continue;
+        }
+        total++;
+        for (j = 0; j < n_evidencia; j++) {
+            if (strcmp(consulta[i], evidencia[j]) == 0) {
+                encontro++;
+                break;
+            }
+        }
+    }
+    if (total_relevante != NULL) {
+        *total_relevante = total;
+    }
+    return encontro;
 }
 
 /* Remove espacos das pontas de uma parte e copia para destino. */
@@ -180,9 +203,11 @@ int reasoning_split_problem(const char *problem, char parts[][128],
 int reasoning_evaluate_hypotheses(const char *hypotheses[], int n_hypotheses,
                                   const char *evidence, float *confidence)
 {
-    char evidencia_baixa[2048];
+    char evidencia_palavras[REASONING_MAX_EVIDENCE_WORDS][64];
+    int n_evidencia = 0;
     int melhor_indice = -1;
-    int melhor_sobreposicao = -1;
+    int melhor_sobreposicao = 0;
+    int melhor_total = 1;
     float melhor_confianca = 0.0f;
     int i;
 
@@ -192,42 +217,41 @@ int reasoning_evaluate_hypotheses(const char *hypotheses[], int n_hypotheses,
     if (hypotheses == NULL || n_hypotheses <= 0) {
         return -1;
     }
-    if (evidence == NULL) {
-        evidence = "";
-    }
-    para_minusculas(evidencia_baixa, evidence, sizeof evidencia_baixa);
+    n_evidencia = extrair_palavras(evidence, evidencia_palavras,
+                                   REASONING_MAX_EVIDENCE_WORDS);
 
     for (i = 0; i < n_hypotheses; i++) {
         char palavras[32][64];
         int n_palavras;
-        int sobreposicao = 0;
-        int j;
+        int total_relevante = 0;
+        int sobreposicao;
         float confianca;
 
         if (hypotheses[i] == NULL) {
             continue;
         }
         n_palavras = extrair_palavras(hypotheses[i], palavras, 32);
-        for (j = 0; j < n_palavras; j++) {
-            if (strlen(palavras[j]) < 3) {
-                continue;
-            }
-            if (strstr(evidencia_baixa, palavras[j]) != NULL) {
-                sobreposicao++;
-            }
+        sobreposicao = contar_sobreposicao(palavras, n_palavras,
+                                           evidencia_palavras, n_evidencia,
+                                           &total_relevante);
+        /* Uma palavra isolada pode ser coincidencia; exige dois termos
+         * relevantes e ao menos metade dos termos da hipotese. */
+        if (sobreposicao < 2 || total_relevante == 0 ||
+            sobreposicao * 2 < total_relevante) {
+            continue;
         }
-        if (n_palavras > 0) {
-            confianca = (float)sobreposicao / (float)n_palavras;
-        } else {
-            confianca = 0.0f;
-        }
-        if (sobreposicao > melhor_sobreposicao) {
-            melhor_sobreposicao = sobreposicao;
+        confianca = (float)sobreposicao / (float)total_relevante;
+        if (melhor_indice < 0 ||
+            sobreposicao * melhor_total > melhor_sobreposicao * total_relevante ||
+            (sobreposicao * melhor_total == melhor_sobreposicao * total_relevante &&
+             sobreposicao > melhor_sobreposicao)) {
             melhor_indice = i;
+            melhor_sobreposicao = sobreposicao;
+            melhor_total = total_relevante;
             melhor_confianca = confianca;
         }
     }
-    if (confidence != NULL) {
+    if (confidence != NULL && melhor_indice >= 0) {
         *confidence = melhor_confianca;
     }
     return melhor_indice;
@@ -240,11 +264,12 @@ int reasoning_solve(const char *problem, const char *facts,
                     char *conclusion, int conclusion_size,
                     float *confidence, int *knows)
 {
-    char fatos_baixos[2048];
     char palavras[32][64];
+    char fatos_palavras[REASONING_MAX_EVIDENCE_WORDS][64];
     int n_palavras;
-    int i;
-    int encontros = 0;
+    int n_fatos;
+    int relevantes = 0;
+    int encontros;
 
     if (confidence != NULL) {
         *confidence = 0.0f;
@@ -258,32 +283,24 @@ int reasoning_solve(const char *problem, const char *facts,
     if (problem == NULL || facts == NULL || facts[0] == '\0') {
         return 0;
     }
-    para_minusculas(fatos_baixos, facts, sizeof fatos_baixos);
     n_palavras = extrair_palavras(problem, palavras, 32);
-    for (i = 0; i < n_palavras; i++) {
-        if (strlen(palavras[i]) < 3) {
-            continue;
-        }
-        if (eh_palavra_vazia(palavras[i])) {
-            continue;
-        }
-        if (strstr(fatos_baixos, palavras[i]) != NULL) {
-            encontros++;
-        }
-    }
-    if (encontros == 0) {
+    n_fatos = extrair_palavras(facts, fatos_palavras,
+                               REASONING_MAX_EVIDENCE_WORDS);
+    encontros = contar_sobreposicao(palavras, n_palavras, fatos_palavras,
+                                    n_fatos, &relevantes);
+    if (encontros < 2 || relevantes == 0 || encontros * 2 < relevantes) {
         return 0;
     }
     if (knows != NULL) {
         *knows = 1;
     }
     if (confidence != NULL) {
-        /* 1 encontro -> 0.7; 2 -> 0.8; 3 ou mais -> 0.9. */
-        float conf = 0.6f + 0.1f * (float)(encontros < 3 ? encontros : 3);
-        if (conf > 0.9f) {
-            conf = 0.9f;
+        /* Heuristica textual: 50% de cobertura -> 0.75; total -> 0.9. */
+        *confidence = 0.6f + 0.3f *
+                      ((float)encontros / (float)relevantes);
+        if (*confidence > 0.9f) {
+            *confidence = 0.9f;
         }
-        *confidence = conf;
     }
     if (conclusion != NULL && conclusion_size > 0) {
         snprintf(conclusion, (size_t)conclusion_size,

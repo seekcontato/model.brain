@@ -47,7 +47,8 @@ referência v1.0 em [`../PLANO.md`](../PLANO.md).
 > português — o cérebro não é um modelo de linguagem grande e não
 > conversa com fluência geral. Ele responde bem sobre o que aprendeu e
 > admite quando não sabe. O aprendizado autônomo só registra o que
-> está escrito no texto (fatos "X é Y" / "X são Y" / "X de Y"); ele
+> está escrito no texto (fatos "X é Y" / "X são Y" / "X de Y" /
+> "X faz parte de Y" e a declaração explícita "X é sigla de Y"); ele
 > não completa nem inventa fatos.
 
 ## Como compilar
@@ -100,6 +101,62 @@ Você: qual é a capital da França?
 Cérebro: Sobre "qual é a capital da França?": a capital da França é Paris. ...
 ```
 
+O cérebro também encadeia fatos aprendidos quando a relação tem uma regra
+transitiva explícita. Para categorias, ensine `lobo é canídeo` e `canídeo é
+mamífero`; depois pergunte `lobo é mamífero?`. Para relações estruturais,
+ensine `motor faz parte do carro` e `carro faz parte do veículo`; depois
+pergunte `o motor faz parte do veículo?`. O diálogo e `/pensar` concluem com
+base nos fatos, exibindo confiança e número de elos. As cadeias aceitas são
+`é`/`são` e `faz parte de`, limitadas a 8 elos; a confiança é composta pelos
+elos usados. Sem evidência suficiente, o cérebro preserva a incerteza.
+
+O comando `/aprender`, `/ler` e o treino também registram relações `de` e
+`faz parte de`. Relações `de` podem ser consultadas quando coincidem
+exatamente com o fato ensinado, mas não são encadeadas nem invertidas: saber
+`livro de João` não permite concluir `livro de Maria` nem `João de livro`.
+Relações arbitrárias, como `ama`, também não são presumidas transitivas.
+
+A declaração estrita `EUA é sigla de Estados Unidos.` grava a relação
+direcional `(eua, sigla de, estados unidos)`. Ela não usa `é` como identidade,
+não é transitiva e não promove `EUA` a Country. A forma reconhecida exige um
+alias de um token e um destino de um ou dois tokens; caixa alta ou aparência de
+sigla, por si só, não cria o vínculo. Na pergunta estrita de capital, o diálogo
+resolve no máximo um destino, somente quando único e explicitamente Country, e
+usa a evidência de capital e City desse destino. Destinos múltiplos, cadeia ou
+ciclo de aliases, destino Unknown/não-Country e capitais divergentes entre
+alias e nome canônico são recusados.
+
+O vínculo é armazenado como uma relação comum com tipo `Unknown`; não altera o
+formato do checkpoint. Registros legados de quatro campos continuam `Unknown`,
+e nenhum alias é criado na ausência da relação explícita.
+
+As formas reconhecidas são `qual é a capital de/do/da/dos/das X?`, `qual a
+capital de/do/da/dos/das X?`, `qual capital de/do/da X?` e `capital
+de/do/da/dos/das X?`, com X de uma ou duas palavras. Todas exigem Country
+explícito, uma cidade explicitamente tipada, evidência factual de capital e
+exatamente um `?` ASCII final. Pontuação ASCII adicional no corpo da pergunta
+não é aceita como separador de tokens. Maiúsculas/minúsculas são aceitas; a
+comparação de entidades também admite a equivalência NFC/NFD Latin-1 limitada já
+implementada, mas não remove diacríticos (`França` e sua forma decomposta
+coincidem; `Franca` não).
+
+Uma consulta quase igual ao template, com modificadores, prefixos/sufixos,
+pontuação inválida ou grafia alterada, não pode recuperar fatos parciais pelo
+gerador genérico. Quando a forma aponta para um país/alias reconhecido, ela é
+recusada de modo explícito; consultas sem relação com o template seguem o fluxo
+normal. A variante não suportada `qual capital dos/das X?` também é recusada,
+sem ampliar os templates que respondem. Assim, `EUAx`, `capital dos EUA-extra?`,
+`capital dos Estados Unidos extra?`, `capital do Japão extra?` e pontuação
+repetida não produzem respostas de capital por coincidência lexical.
+
+O comando `/pensar` usa o mesmo resolvedor estrito para essas perguntas de
+capital: exige país explícito (ou alias válido), evidência factual e um único
+candidato explicitamente tipado como City. Assim, alias, ambiguidade e um
+sujeito tipado como cidade — por exemplo, `Paris` — recebem as mesmas decisões
+conservadoras do diálogo; um fragmento relacional como `capital de Paris` não
+basta para concluir a resposta. Perguntas fora dos templates de capital
+continuam usando o entailment simbólico e o fallback genérico existentes.
+
 ### Carregar um checkpoint salvo
 
 ```bash
@@ -133,7 +190,9 @@ O que a leitura aprende de cada frase (frase por frase, separada por
 ponto final, `!`, `?` ou quebra de linha):
 
 - **palavras novas** no léxico (via Alfabeto Breg);
-- **fatos** `"X é Y"`, `"X são Y"` e `"X de Y"` na memória semântica
+- **fatos** `"X é Y"`, `"X são Y"`, `"X de Y"`, `"X faz parte de Y"` e a
+  declaração estrita `"X é sigla de Y"`
+  na memória semântica
   (ex.: de *"A capital da França é Paris"* saem `capital é paris` e
   `capital de frança`);
 - **episódios** com os trechos lidos;
@@ -243,6 +302,19 @@ O acerto salta da base para a época 1 e depois se mantém (a previsão
 não muda quando só se reforçam contagens), enquanto a confiança média
 dos fatos cresce época após época — as duas medidas estão no relatório.
 
+No corpus padrão, o treino preserva após checkpoint os tipos explícitos
+Country/City e a relação `EUA é sigla de Estados Unidos`. Depois do reload,
+“capital dos EUA?” responde Washington como em `/ler`; entidades sem tipo
+continuam `Unknown`, e duas capitais City em conflito não são escolhidas.
+
+Uma regressão adicional compara duas épocas de treino direto com treino
+interrompido em etapas e retomado usando um cérebro novo a cada `--retomar`.
+Com Country/City, o alias explícito EUA, a capital Washington e duas capitais
+conflitantes para o Japão, ambos os checkpoints recarregados respondem
+“A capital dos Estados Unidos é Washington.”; Córdoba continua `Unknown` e a
+consulta do Japão permanece ambígua. O smoke test com `--treinar`, `--retomar`
+e `--carregar` confirmou respostas idênticas.
+
 ### Treino em etapas (para arquivos grandes no telefone)
 
 Por limitação de memória/tokens no telefone, o treino pode ser feito
@@ -270,14 +342,49 @@ No chat é igual: `/treinar <arquivo> [epocas] [frases_por_etapa]
 diretório de treino (padrão: `treino_<nome-do-arquivo>`) guarda o
 checkpoint do cérebro e o estado do treino (época, frase, fatos
 repetidos, pares palavra→próxima e associações) — parar no meio e
-retomar dá o mesmo resultado que treinar direto. Se o treino já
-estiver concluído, o cérebro avisa e não re-treina: para treinar de
-novo, apague o diretório.
+retomar dá o mesmo resultado que treinar direto. Caminhos do corpus e do
+diretório de treino têm limite de 1023 bytes; valores maiores são
+rejeitados em vez de truncados. Se o treino já estiver concluído, o
+cérebro avisa e não re-treina: para treinar de novo, apague o diretório.
 
 O treino respeita os limites do plano (neurônios, sinapses, RAM e
 orçamento de energia) e treina em lotes de 50 frases (tick +
 plasticidade a cada lote): se um limite for atingido, ele pausa com
 o estado salvo e avisa o motivo — depois é só retomar.
+
+## Aprendizado contínuo condicionado ao conteúdo
+
+O texto de cada `Experience` agora determina a representação neural que
+recebe o feedback. O vínculo é explícito e persistível:
+
+- Cada token lexical tem um neurônio lexical único, registrado em
+  `token_bindings.txt`; o texto ativa esses neurônios e as conexões
+  direcionadas entre tokens adjacentes. Tokens compartilhados reutilizam o
+  vínculo; tokens diferentes recebem neurônios distintos — **sem projeção
+  por hash**.
+- Recompensa positiva ou negativa modifica somente as conexões associadas à
+  sequência daquela experiência. Conexões genéricas ou não relacionadas
+  ficam intactas; hipóteses, previsões, interações neutras e recompensa zero
+  não aplicam plasticidade.
+- Tokens/IDs duplicados, neurônios lexicais sem vínculo, endpoints de
+  sinapses inexistentes, ligações lexicais ambíguas e UTF-8 inválido são
+  recusados. O texto da experiência é limitado a 255 bytes, a 128 tokens e
+  a 127 bytes por token; entradas fora desses limites não são truncadas.
+- O crescimento verifica antes os limites globais de 10.000 neurônios,
+  100.000 sinapses e estimativa de 512 MiB, além da permissão/callback de
+  crescimento. Se a validação ou alocação falhar, a experiência não deixa
+  uma associação parcial.
+- O checkpoint novo acrescenta `adaptive_network.bin` e
+  `token_bindings.txt`. Checkpoints antigos que não têm nenhum dos dois
+  carregam uma rede adaptativa limpa (32 neurônios genéricos e 31 sinapses);
+  um par incompleto ou inválido falha sem trocar o cérebro ativo. O formato
+  novo de `networks.bin` e `adaptive_network.bin` é o v2 portátil, com
+  inteiros little-endian, campos serializados individualmente e floats
+  IEEE-754 binary32.
+- `brain_save` drena o worker sob uma barreira que também bloqueia o
+  aprendizado direto e submissões concorrentes até o snapshot terminar; isso
+  impede que uma experiência entre na fila depois da drenagem e fique fora
+  do checkpoint.
 
 ## Como rodar os testes
 
@@ -285,26 +392,50 @@ o estado salvo e avisa o motivo — depois é só retomar.
 make test
 ```
 
-Roda 10 binários de teste (957 testes no total):
+Roda 12 binários de teste (3.476 testes no total):
 
 | Teste | Cobre |
 | --- | --- |
+| `test_input` (9) | Leitura de linhas longas, linhas consecutivas e última linha sem quebra final |
 | `test_neurons` (152) | Neurônios, sinapses, redes, regiões, agendador |
-| `test_language` (129) | Alfabeto Breg, caracteres, léxico, morfologia, semântica, sintaxe, criação lexical, autorregressão |
-| `test_memory` (67) | Memória distribuída, episódica, semântica, associativa, consolidação, esquecimento |
-| `test_learning` (136) | Plasticidade, neurogênese, poda, aprendizado contínuo, metabolismo, intenções, raciocínio, pensamento duplo, autocorreção |
-| `test_brain` (83) | Integração: aprender, responder, não saber, tick, checkpoint, diálogo |
-| `test_autonomous` (110) | Aprendizado autônomo: ler texto/arquivo/pasta, fatos "é/são/de", lixo ignorado, lacuna registrada e resolvida, limites |
-| `test_training` (45) | Treino: épocas reforçam repetidos, consolidação, progresso não piora, etapas (parar e retomar = direto), limites, antes/depois |
-| `test_respostas` (69) | Respostas melhores: melhor lembrança vence, limiar de relevância ("não sei"), identidade, saudações, checkpoint antigo, desempenho |
-| `test_geracao` (71) | Resposta generativa: gerar com palavras aprendidas, trava de assunto desconhecido, término (máx. 20 palavras, sem loop/repetição), corte do fim (nunca termina em palavra de função), múltiplas sementes (vence o candidato mais próximo do guia; sem guia, a frase válida mais longa), "como vc pode", geração após carregar checkpoint v1 |
-| `test_autoregressivo` (95) | Resposta autorregressiva (1.2.0): fato com objeto completo, reparo de fato malformado no load, trigrama com backoff e sem emenda de frases, raiz da palavra e abreviações, autorregressivo primeiro com a memória como guia |
+| `test_language` (279) | Alfabeto Breg, caracteres, léxico, morfologia, semântica, sintaxe, criação lexical, autorregressão e validação estrita de UTF-8 |
+| `test_memory` (279) | Memória distribuída, episódica, semântica, inferência em cadeia, relações diretas e bloqueio de inferências não sustentadas, associativa, consolidação, esquecimento |
+| `test_learning` (202) | Plasticidade seletiva por conteúdo, vínculos lexicais, colisão de IDs, entradas inválidas, concorrência da fila, neurogênese, poda, metabolismo, intenções e raciocínio |
+| `test_brain` (735) | Integração, checkpoint adaptativo, round-trip de vínculos, retomada de aprendizado, alias direcional explícito, recusas de declarações negativas/interrogativas, resolução estrita de capital incluindo a forma elíptica, limites de carga e salvamento transacional |
+| `test_autonomous` (453) | Aprendizado autônomo: texto/arquivo/pasta, comparação da pasta `--auto` com `--ler`, tipos Country/City e alias EUA após checkpoint, desconhecidos fail-closed, inferência sustentada, lixo ignorado, lacunas e limites |
+| `test_training` (97) | Treino: reforço, etapas/retomada, equivalência de treino direto/retomado com corpus tipado e alias EUA, corpus padrão versus `/ler`, `Unknown` e capitais ambíguas fail-closed após checkpoint |
+| `test_neural_storage` (996) | Cabeçalho v2 little-endian, round-trip, limites, truncamento em cada prefixo de fixtures v1/v2, contagens maliciosas, bytes extras e fixture v1 |
+| `test_respostas` (97) | Respostas melhores: inferência de categoria, consulta direta de “de”, desconhecimento seguro diante de fatos ausentes ou invertidos, identidade, saudações, checkpoint legado e benchmark de latência (`CLOCK_MONOTONIC`, 300 chamadas, 1.304 episódios fixos) |
+| `test_geracao` (78) | Resposta generativa: gerar com palavras aprendidas, trava de assunto desconhecido, término (máx. 20 palavras, sem loop/repetição), corte do fim (nunca termina em palavra de função), múltiplas sementes (vence o candidato mais próximo do guia; sem guia, a frase válida mais longa), "como vc pode", geração após carregar checkpoint v2 |
+| `test_autoregressivo` (99) | Resposta autorregressiva (1.2.0): fato com objeto completo, reparo de fato malformado no load v1, trigrama com backoff e sem emenda de frases, raiz da palavra, abreviações e truncamento em fronteira UTF-8, autorregressivo primeiro com a memória como guia |
 
-> **Compatibilidade de checkpoints:** o formato do checkpoint não
-> mudou (mesma versão do `networks.bin`, mesmos arquivos). Um
-> checkpoint salvo por uma versão anterior continua carregando
-> (`--carregar <dir>` ou `/salvar` + abrir de novo) — o treino
-> que você já fez não se perde quando o programa é atualizado.
+> **Compatibilidade de checkpoints:** novas gravações de `networks.bin` usam
+> a versão portátil 2; o carregador mantém leitura de checkpoints v1. Como o
+> v1 grava cabeçalho e arrays brutos de `Neuron`/`Synapse` sem metadados de ABI,
+> sua interpretação só é segura em uma plataforma compatível com aquela que o
+> gravou; o arquivo não permite detectar com certeza uma incompatibilidade.
+> Os arquivos novos
+> `adaptive_network.bin` e `token_bindings.txt` são opcionais somente em
+> conjunto: se ambos faltarem, a carga cria a rede adaptativa legada limpa;
+> se apenas um existir ou o par for inválido, a carga falha sem substituir o
+> estado ativo. O restante do aprendizado salvo continua disponível.
+>
+> A leitura exige o comprimento exato do payload antes de alocar as redes:
+> v2 usa registros fixos de 44 bytes por neurônio e 40 por sinapse; v1 usa os
+> tamanhos nativos de `Neuron` e `Synapse`. Antes de criar a rede, v2 percorre
+> todos os registros com os mesmos decodificadores usados na carga final e
+> rejeita campos que não cabem nos tipos locais ou um ID que impediria gerar o
+> próximo ID. Depois reposiciona o arquivo e decodifica novamente, evitando
+> manter um segundo parser sujeito a divergência. Cabeçalhos ou payloads
+> truncados, contagens acima dos limites e bytes extras também são rejeitados.
+> `brain_load` calcula o orçamento global restante descontando a rede
+> linguística e a adaptativa que serão substituídas, e aplica esse saldo antes
+> de carregar cada rede. Uma falha mantém intactos o léxico, a memória e as
+> redes em uso.
+>
+> A suíte testa cada prefixo estritamente menor que arquivos neurais v1 e v2,
+> incluindo cortes dentro de campos e registros. A leitura focada de
+> `test_neural_storage` e `test_brain` também é executada sob ASan e UBSan.
 
 ## Estrutura do projeto
 
