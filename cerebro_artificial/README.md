@@ -91,12 +91,14 @@ Comandos dentro do chat:
 | `/salvar <dir>` | Salva um checkpoint no diretório |
 
 Ao iniciar no diretório `cerebro_artificial`, o chat carrega
-`data/dataset_contexto_conversacional.tsv`, com 24 exemplos em oito intenções
-conversacionais. O conjunto ajuda a selecionar respostas de saudação e de
-intenções reconhecidas; seus exemplos não são tratados como fatos semânticos e
-não alteram os pesos do modelo. `/conversas` permite trocar o conjunto ativo por
-outro TSV válido durante a sessão. Esta primeira versão não aprende ainda com
-respostas ou correções do usuário.
+`data/dataset_contexto_conversacional.tsv`, com 96 exemplos em dez intenções
+conversacionais. O diálogo reconhece intenções explícitas e alterna as respostas
+associadas; isso dá variedade a saudações, pedidos de explicação e correções, e
+inclui acompanhamentos comuns como `nada` e `tipo oq?`. O conjunto é separado da
+memória semântica: carregar seus exemplos não cria fatos nem episódios, e não
+altera os pesos do modelo. `/conversas` permite trocar o conjunto ativo por
+outro TSV válido durante a sessão. A seleção é por intenção, não por aprendizado
+personalizado; o Brain ainda não aprende com respostas ou correções do usuário.
 
 Exemplo:
 
@@ -404,7 +406,7 @@ recebe o feedback. O vínculo é explícito e persistível:
 make test
 ```
 
-Roda 13 binários de teste (3.621 testes no total):
+Roda 13 binários de teste (3.631 testes no total):
 
 | Teste | Cobre |
 | --- | --- |
@@ -420,7 +422,7 @@ Roda 13 binários de teste (3.621 testes no total):
 | `test_respostas` (97) | Respostas melhores: inferência de categoria, consulta direta de “de”, desconhecimento seguro diante de fatos ausentes ou invertidos, identidade, saudações, checkpoint legado e benchmark de latência (`CLOCK_MONOTONIC`, 300 chamadas, 1.304 episódios fixos) |
 | `test_geracao` (78) | Resposta generativa: gerar com palavras aprendidas, trava de assunto desconhecido, término (máx. 20 palavras, sem loop/repetição), corte do fim (nunca termina em palavra de função), múltiplas sementes (vence o candidato mais próximo do guia; sem guia, a frase válida mais longa), "como vc pode", geração após carregar checkpoint v2 |
 | `test_autoregressivo` (108) | Resposta autorregressiva (1.2.0): fato com objeto completo, reparo de fato malformado no load v1, trigrama com backoff e sem emenda de frases, raiz da palavra, abreviações e truncamento em fronteira UTF-8, autorregressivo primeiro com a memória como guia |
-| `test_dialogue_dataset` (22) | Carga validada do TSV, intenções, seleção rotativa e preservação do dataset ativo após erro |
+| `test_dialogue_dataset` (32) | Carga de 96 padrões, dez intenções, variação de saudações, acompanhamentos “nada”/“tipo oq?”, preservação de fatos e do dataset ativo após erro |
 
 > **Compatibilidade de checkpoints:** novas gravações de `networks.bin` usam
 > a versão portátil 2; o carregador mantém leitura de checkpoints v1. Como o

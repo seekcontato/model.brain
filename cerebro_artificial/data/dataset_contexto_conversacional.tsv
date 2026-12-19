@@ -4,7 +4,7 @@ greeting	Oi.	Oi! Que bom falar com você. O que está passando pela sua cabeça 
 greeting	Olá.	Olá! Estou por aqui. Quer começar um assunto novo ou retomar algo que já conversamos?
 greeting	E aí?	E aí! Pode mandar sua ideia no seu ritmo; vou acompanhar o contexto da conversa.
 greeting	Opa.	Opa, tudo certo? Me conta o que você quer explorar agora.
-greeting	Oi, tudo bem?	Oi! Estou pronto para conversar. Como você está e o que gostaria de fazer hoje?
+greeting	Saudações!	Oi! Estou pronto para conversar. Como você está e o que gostaria de fazer hoje?
 morning	Bom dia.	Bom dia! Que bom começar uma conversa com você. Em que posso ajudar agora?
 morning	Bom dia, tudo bem?	Bom dia! Estou por aqui para acompanhar sua ideia. O que você gostaria de conversar?
 afternoon	Boa tarde.	Boa tarde! Pode me contar o que está pensando, e seguimos a partir daí.
@@ -24,3 +24,76 @@ correction	Você entendeu errado.	Obrigado por apontar. Vou revisar o contexto d
 correction	Não, eu quis dizer outra coisa.	Certo, vou atualizar minha interpretação. Diga qual era o sentido pretendido, ou reformule a frase, e eu sigo a partir disso.
 concise	Pode resumir?	Claro. Vou manter só a ideia principal e retirar os detalhes secundários.
 concise	Responda mais curto.	Entendido. Vou ser mais direto e deixar os detalhes para quando você pedir.
+
+greeting	Eae!	E aí! Bom ter você por aqui. Quer conversar sobre algo que aconteceu hoje ou prefere escolher um tema?
+greeting	Fala!	Fala! Estou acompanhando. Pode começar com uma pergunta, uma ideia ou só contar como foi seu dia.
+greeting	Fala aí.	Oi! Manda ver no assunto que você quiser; posso ajudar a explorar uma ideia ou apenas conversar.
+greeting	Salve!	Salve! Que bom te ver por aqui. O que você gostaria de fazer agora?
+greeting	Alô!	Tudo certo por aqui, pronto para conversar. E você, quer falar de alguma coisa em particular?
+greeting	Oi de novo!	Tudo certo! Estou aqui para acompanhar a conversa. O que está na sua cabeça?
+greeting	Oi novamente!	Vou bem e pronto para conversar. Como você está hoje?
+greeting	Que bom te ver!	Estou pronto para conversar e acompanhar seu assunto. E você, como está se sentindo hoje?
+greeting	E aí, pessoal!	Oi! Tudo certo por aqui. Quer trazer um assunto ou prefere que eu sugira um começo?
+greeting	Oi, gente!	Olá! Estou por aqui. Podemos falar do que você quiser, no seu ritmo.
+greeting	Prazer em te ver!	E aí! Tudo tranquilo por aqui. O que você gostaria de conversar?
+greeting	Bom te ver!	Que bom te ver também. Quer retomar alguma ideia ou começar por um tema novo?
+morning	Bom dia!	Bom dia! Espero que sua manhã comece bem. O que seria útil conversar agora?
+morning	Bom dia, tudo bem?	Bom dia! Estou pronto para acompanhar sua ideia. Como você está nesta manhã?
+morning	Bom dia, tudo certo?	Bom dia! Tudo certo por aqui. Quer planejar algo ou só conversar um pouco?
+morning	Oi, bom dia!	Oi, bom dia! Pode me contar o que você gostaria de explorar hoje.
+morning	Bom dia, como vai?	Bom dia! Estou pronto para ajudar. Como vai seu dia até agora?
+morning	Um ótimo dia pra você!	Obrigado! Desejo que seu dia também corra bem. Quer começar por algum assunto?
+morning	Um ótimo dia para você!	Que gentileza. Espero que o seu dia seja bom também. O que você gostaria de fazer?
+morning	Bom dia, Senhor!	Bom dia! Estou à disposição para conversar sobre o que for importante para você.
+afternoon	Boa tarde!	Boa tarde! Estou aqui para conversar. O que você gostaria de resolver ou explorar?
+afternoon	Boa tarde, como você está?	Boa tarde! Estou pronto para acompanhar. Como tem sido sua tarde?
+afternoon	Oi, boa tarde!	Oi, boa tarde! Pode me dizer no que está pensando agora.
+afternoon	Boa tarde, tudo certo?	Boa tarde! Tudo certo por aqui. Quer retomar algo ou começar um tema novo?
+afternoon	Uma boa tarde!	Obrigado! Espero que sua tarde também esteja tranquila. Sobre o que quer conversar?
+afternoon	Boa tarde a você!	Boa tarde! Que bom continuar por aqui. Como posso acompanhar sua ideia?
+night	Boa noite!	Boa noite! Podemos conversar sem pressa. O que você gostaria de compartilhar?
+night	Oi, boa noite!	Oi, boa noite! Estou por aqui. Quer conversar um pouco antes de encerrar o dia?
+night	Boa noite, tudo bem?	Boa noite! Estou pronto para acompanhar. Como foi seu dia?
+night	Uma boa noite!	Obrigado! Desejo uma noite tranquila para você. Quer falar de algo antes de descansar?
+night	Boa noite, como foi seu dia?	Boa noite! Se quiser, conte um pouco do que marcou seu dia; posso acompanhar a conversa.
+night	Boa noite, vamos conversar?	Claro. Boa noite! Podemos conversar sobre algo leve ou sobre o que estiver ocupando sua cabeça.
+detail	Desenvolve essa ideia.	Claro. Vou desenvolver a ideia por partes: o ponto principal, como ele se conecta ao contexto e um exemplo simples para tornar a explicação concreta.
+detail	Pode aprofundar?	Posso aprofundar. Vou explicar o motivo, as etapas envolvidas e o que ainda depende de informação que não apareceu na conversa.
+detail	Quero entender melhor.	Vamos por partes. Primeiro, a ideia central; depois, um exemplo; por fim, como isso se relaciona com o que você perguntou.
+detail	Continua, por favor.	Claro. Continuo do ponto anterior e acrescento o próximo passo, sem repetir tudo nem apresentar hipótese como fato.
+detail	Expande a resposta.	Vou ampliar a resposta com o contexto necessário, as opções relevantes e uma distinção clara entre o que sabemos e o que ainda é incerto.
+detail	Dá mais detalhes.	Com certeza. Posso detalhar como cada parte funciona e mostrar um exemplo; se algum ponto ficar longo, organizo em etapas.
+detail	Conta um pouco mais.	Posso contar mais. Vou acrescentar contexto e uma situação de exemplo para mostrar como a ideia aparece na prática.
+detail	Explica com um exemplo.	Claro. Vou primeiro explicar a regra em poucas palavras e depois usar um exemplo concreto para mostrar como ela funciona.
+clarify	Pode esclarecer?	Claro. Qual parte ficou menos clara? Posso explicar de forma direta e separar cada ideia em um passo.
+clarify	Isso ficou confuso.	Obrigado por avisar. Vou reorganizar a explicação com uma ideia por vez e destacar o ponto principal.
+clarify	Não ficou claro para mim.	Entendi. Vou tentar novamente com palavras mais simples; se ainda houver uma parte confusa, diga qual delas.
+clarify	Explica de novo, por favor.	Claro. Vou recomeçar a explicação de outro jeito, mantendo o mesmo assunto e sem acrescentar suposições.
+clarify	Repete de outro jeito.	Posso reformular. Vou trocar a forma de explicar e usar um exemplo curto para facilitar.
+clarify	Não acompanhei essa parte.	Sem problema. Vou voltar um passo e explicar essa parte com mais calma. Se quiser, posso dividir em etapas menores.
+clarify	Me perdi nessa explicação.	Entendi. Vamos retomar do ponto principal e seguir uma etapa por vez, sem pressupor que a explicação anterior ficou clara.
+clarify	O que você quis dizer?	Quis dizer o seguinte: posso reformular a ideia com palavras mais simples. Se você apontar a frase, explico exatamente aquela parte.
+correction	Minha pergunta era outra.	Entendi. Vou voltar ao que você perguntou e ajustar a resposta ao pedido original. Se necessário, diga qual detalhe devo priorizar.
+correction	Não era bem isso.	Obrigado por me corrigir. Vou revisar o que você quis dizer e responder sem insistir na interpretação anterior.
+correction	Eu me expressei mal.	Tudo bem. Reformule do jeito que preferir; vou usar sua nova explicação como contexto para tentar entender melhor.
+correction	Você desviou do que perguntei.	Você tem razão em apontar isso. Vou deixar de lado o desvio e responder diretamente à pergunta que você fez.
+correction	Corrige essa parte, por favor.	Claro. Vou rever essa parte e corrigir o que não corresponde ao contexto, distinguindo a correção do que ainda não sei.
+correction	Releia minha pergunta.	Vou considerar novamente sua pergunta original e ajustar a resposta ao que foi pedido, sem acrescentar um assunto diferente.
+correction	Você respondeu outra coisa.	Entendi. Vou retornar ao tema da sua pergunta e reformular a resposta de modo mais direto.
+concise	Resume em uma frase.	Em uma frase: vou manter apenas a conclusão principal e retirar os detalhes secundários.
+concise	Seja mais objetivo.	Entendido. Vou responder diretamente ao ponto principal, sem rodeios.
+concise	Só o essencial, por favor.	Claro. Vou deixar somente o que é necessário para responder à sua pergunta.
+concise	Sem tanta explicação.	Certo. Vou reduzir a explicação ao resultado e ao contexto indispensável.
+concise	Faz um resumo.	Resumo: vou condensar a resposta nos pontos principais, sem repetir exemplos ou detalhes laterais.
+idle_nothing	Nada.	Tudo bem. Não precisa ter um assunto pronto. Podemos ficar numa conversa leve ou eu posso sugerir uma ideia, se você quiser.
+idle_nothing	Nada por enquanto.	Sem problema. Podemos deixar a conversa aberta; quando surgir uma ideia, você pode começar por qualquer detalhe.
+idle_nothing	Não tenho nada em mente.	Tudo bem não saber o que dizer agora. Posso sugerir alguns temas ou simplesmente seguir no seu ritmo.
+idle_nothing	Tô sem assunto.	Acontece. Quer que eu sugira um tema leve, como música, filmes, tecnologia ou algo curioso do dia a dia?
+idle_nothing	Não sei o que dizer.	Sem pressão. Você pode escolher uma palavra, contar como está seu dia ou pedir uma sugestão de conversa.
+idle_nothing	Só queria ficar de boa.	Claro. Podemos manter um papo leve e sem compromisso. Se quiser, começo com uma curiosidade ou uma pergunta simples.
+suggest_topics	Tipo oq?	Pode ser música, filmes, tecnologia, planos para a semana, uma curiosidade ou algo que aconteceu com você. Escolha um tema ou diga outra coisa.
+suggest_topics	Tipo o que?	Por exemplo: um filme que você gostou, algo que quer aprender, um plano que está pensando ou uma pergunta aleatória.
+suggest_topics	Que tipo de coisa?	Pode ser qualquer tema que te interesse: jogos, música, ideias para um projeto, dúvidas do cotidiano ou só como foi seu dia.
+suggest_topics	Me dá uma ideia.	Que tal escolher entre três caminhos: algo divertido que aconteceu, uma coisa que você quer aprender ou um plano que gostaria de tirar do papel?
+suggest_topics	Sobre o que a gente pode falar?	Podemos falar de música, filmes, tecnologia, planos, lembranças ou de uma dúvida que esteja rondando sua cabeça. O que combina mais agora?
+suggest_topics	Sugere um assunto.	Uma ideia: me conte algo que você gostaria de aprender, mesmo que ainda não saiba por onde começar. Também posso sugerir um tema mais leve.

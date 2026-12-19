@@ -7,8 +7,8 @@ Registro do que foi implementado por etapa do plano de referência v1.0
 
 - Linguagem: **C11**, só biblioteca padrão + Pthreads.
 - Compilação: `make` com `-std=c11 -Wall -Wextra -O2` — **0 erros, 0 warnings**.
-- Testes: **3.599/3.599 passaram** (`make all && make test`): entrada 9, neurônios 152, linguagem 279, memória 279, aprendizado 202, integração 849, autônomo 453, treino 97, armazenamento neural 996, respostas 97, geração 78 e autorregressão 108; zero warnings.
-- Nada publicado no GitHub (publicação separada, depois).
+- Testes: **3.631/3.631 passaram** (`make all && make test`): entrada 9, neurônios 152, linguagem 279, memória 279, aprendizado 202, integração 849, autônomo 453, treino 97, armazenamento neural 996, respostas 97, geração 78, autorregressão 108 e dataset conversacional 32; zero warnings.
+- A versão de 24 exemplos foi publicada no `main` em `c3e766758bd3aa36d45bfde771b68e4f402637a3`; a expansão local para 96 exemplos permanece sem commit/push.
 
 ## Limites de sequência no treino autoregressivo
 
@@ -1399,3 +1399,12 @@ e `--retomar`, em `learning/training.c` (+ `training.h`):
 - No worktree limpo baseado no `main` confirmado, `make all && make test` passou nos 13 binários, totalizando **3.621/3.621** verificações, incluindo **22/22** do novo teste focado; sem warnings de compilação.
 - O smoke test do CLI confirmou a carga automática dos 24 exemplos, resposta de “bom dia” pelo conjunto e recarga com `/conversas data/dataset_contexto_conversacional.tsv`.
 - `git diff --check` passou. A validação foi executada no worktree isolado, sem alterar o estado local preexistente em `/workspace/model.brain`.
+
+## Expansão local do dataset conversacional para 96 exemplos
+
+- A base publicada no commit `c3e766758bd3aa36d45bfde771b68e4f402637a3` permanece com 24 exemplos. Nesta worktree local, o TSV foi expandido para **96 exemplos em dez intenções**, com 72 novas variações de saudação, explicação, esclarecimento, correção, concisão e conversa leve.
+- Foram acrescentadas intenções explícitas para respostas naturais a `nada` e `tipo oq?`, incluindo variantes como `não tenho nada em mente`, `tô sem assunto` e `tipo o que?`. A pontuação é normalizada nas falas curtas; saudações compostas como `oi tudo bem` continuam podendo recuperar respostas aprendidas, sem serem interceptadas como saudações vazias.
+- A carga do TSV continua separada da memória semântica e não aprende fatos, episódios ou pesos a partir dos exemplos. Regressões verificam que a carga preserva as contagens de fatos e episódios, que as respostas a `nada` e `tipo oq?` são úteis e que a variação continua em rodízio.
+- O CLI real carregou os 96 padrões; na sequência `oi`, `nada`, `oi`, `tipo oq?`, respondeu com acolhimento após `nada` e sugeriu temas após `tipo oq?`. A regressão existente de resposta aprendida a `oi tudo bem` também continua passando.
+- `make all && make test`: **3.631/3.631**, incluindo `test_dialogue_dataset` **32/32**, sem falhas ou warnings; `git diff --check` limpo. Nenhum treinamento foi executado.
+- Esta expansão permanece local e sem commit/push. O `corpus.zip` não foi integrado nem usado nesta implementação.

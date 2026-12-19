@@ -287,48 +287,81 @@ static int contem_palavra(const char *texto_com_espacos, const char *palavra)
     return strstr(texto_com_espacos, busca) != NULL;
 }
 
-/* Saudacao pura ("oi", "ola", "bom dia"...): a entrada inteira, sem
- * pontuacao, e uma saudacao. Escreve a resposta e devolve 1. */
+static void normalizar_fala_conversacional(const char *texto, char *out,
+                                           size_t out_size)
+{
+    char palavras[16][64];
+    int quantidade = 0;
+    int i = 0;
+    size_t usado = 0;
+
+    if (out == NULL || out_size == 0) {
+        return;
+    }
+    out[0] = '\0';
+    quantidade = extrair_palavras(texto, palavras, 16);
+    for (i = 0; i < quantidade; i++) {
+        size_t tamanho = strlen(palavras[i]);
+        size_t espaco = usado > 0 ? 1u : 0u;
+
+        if (usado + espaco + tamanho >= out_size) {
+            break;
+        }
+        if (espaco > 0) {
+            out[usado++] = ' ';
+        }
+        memcpy(out + usado, palavras[i], tamanho);
+        usado += tamanho;
+        out[usado] = '\0';
+    }
+}
+
+/* Pontuacao e caixa nao mudam a intencao; apenas frases curtas completas
+ * entram aqui, para nao classificar uma pergunta maior como saudacao. */
 static int responder_saudacao(Brain *brain, const char *dobrada, char *out,
                               size_t out_size)
 {
     char limpa[128];
     const char *intent = NULL;
-    size_t inicio = 0;
-    size_t fim = 0;
-    size_t n = 0;
-    size_t i = 0;
 
-    while (dobrada[inicio] == ' ' || dobrada[inicio] == '.' ||
-           dobrada[inicio] == '!' || dobrada[inicio] == '?' ||
-           dobrada[inicio] == ',') {
-        inicio++;
-    }
-    fim = strlen(dobrada);
-    while (fim > inicio && (dobrada[fim - 1] == ' ' ||
-                            dobrada[fim - 1] == '.' ||
-                            dobrada[fim - 1] == '!' ||
-                            dobrada[fim - 1] == '?' ||
-                            dobrada[fim - 1] == ',')) {
-        fim--;
-    }
-    if (fim - inicio >= sizeof limpa) {
-        return 0;
-    }
-    for (i = inicio; i < fim; i++) {
-        limpa[n++] = dobrada[i];
-    }
-    limpa[n] = '\0';
+    normalizar_fala_conversacional(dobrada, limpa, sizeof limpa);
     if (strcmp(limpa, "oi") == 0 || strcmp(limpa, "ola") == 0 ||
-        strcmp(limpa, "eai") == 0 || strcmp(limpa, "eae") == 0 ||
-        strcmp(limpa, "hey") == 0 || strcmp(limpa, "hello") == 0 ||
-        strcmp(limpa, "opa") == 0) {
+        strcmp(limpa, "e ai") == 0 || strcmp(limpa, "eai") == 0 ||
+        strcmp(limpa, "eae") == 0 || strcmp(limpa, "hey") == 0 ||
+        strcmp(limpa, "hello") == 0 || strcmp(limpa, "opa") == 0 ||
+        strcmp(limpa, "fala") == 0 || strcmp(limpa, "fala ai") == 0 ||
+        strcmp(limpa, "salve") == 0 || strcmp(limpa, "alo") == 0 ||
+        strcmp(limpa, "saudacoes") == 0 ||
+        strcmp(limpa, "bom te ver") == 0 ||
+        strcmp(limpa, "que bom te ver") == 0 ||
+        strcmp(limpa, "oi de novo") == 0 ||
+        strcmp(limpa, "oi novamente") == 0 ||
+        strcmp(limpa, "e ai pessoal") == 0 ||
+        strcmp(limpa, "oi gente") == 0 ||
+        strcmp(limpa, "prazer em te ver") == 0) {
         intent = "greeting";
-    } else if (strcmp(limpa, "bom dia") == 0) {
+    } else if (strcmp(limpa, "bom dia") == 0 ||
+               strcmp(limpa, "bom dia tudo bem") == 0 ||
+               strcmp(limpa, "bom dia tudo certo") == 0 ||
+               strcmp(limpa, "oi bom dia") == 0 ||
+               strcmp(limpa, "bom dia como vai") == 0 ||
+               strcmp(limpa, "um otimo dia pra voce") == 0 ||
+               strcmp(limpa, "um otimo dia para voce") == 0 ||
+               strcmp(limpa, "bom dia senhor") == 0) {
         intent = "morning";
-    } else if (strcmp(limpa, "boa tarde") == 0) {
+    } else if (strcmp(limpa, "boa tarde") == 0 ||
+               strcmp(limpa, "boa tarde como voce esta") == 0 ||
+               strcmp(limpa, "oi boa tarde") == 0 ||
+               strcmp(limpa, "boa tarde tudo certo") == 0 ||
+               strcmp(limpa, "uma boa tarde") == 0 ||
+               strcmp(limpa, "boa tarde a voce") == 0) {
         intent = "afternoon";
-    } else if (strcmp(limpa, "boa noite") == 0) {
+    } else if (strcmp(limpa, "boa noite") == 0 ||
+               strcmp(limpa, "oi boa noite") == 0 ||
+               strcmp(limpa, "boa noite tudo bem") == 0 ||
+               strcmp(limpa, "uma boa noite") == 0 ||
+               strcmp(limpa, "boa noite como foi seu dia") == 0 ||
+               strcmp(limpa, "boa noite vamos conversar") == 0) {
         intent = "night";
     }
     if (intent == NULL) {
@@ -357,24 +390,52 @@ static int responder_dataset_conversacional(Brain *brain,
                                             const char *dobrada,
                                             char *out, size_t out_size)
 {
+    char limpa[128];
     const char *intent = NULL;
 
     if (brain == NULL || brain->dialogue_dataset == NULL ||
         dobrada == NULL || out == NULL || out_size == 0) {
         return 0;
     }
-    if (strstr(dobrada, "nao entendi") != NULL ||
+    normalizar_fala_conversacional(dobrada, limpa, sizeof limpa);
+    if (strcmp(limpa, "nada") == 0 ||
+        strcmp(limpa, "nada por enquanto") == 0 ||
+        strcmp(limpa, "nao tenho nada em mente") == 0 ||
+        strcmp(limpa, "to sem assunto") == 0 ||
+        strcmp(limpa, "nao tenho assunto") == 0 ||
+        strcmp(limpa, "nao sei o que dizer") == 0 ||
+        strcmp(limpa, "so queria ficar de boa") == 0) {
+        intent = "idle_nothing";
+    } else if (strcmp(limpa, "tipo oq") == 0 ||
+               strcmp(limpa, "tipo o que") == 0 ||
+               strcmp(limpa, "que tipo de coisa") == 0 ||
+               strcmp(limpa, "me da uma ideia") == 0 ||
+               strcmp(limpa, "sobre o que a gente pode falar") == 0 ||
+               strcmp(limpa, "sugere um assunto") == 0) {
+        intent = "suggest_topics";
+    } else if (strstr(dobrada, "nao entendi") != NULL ||
         strstr(dobrada, "nao compreendi") != NULL) {
         intent = "clarify";
     } else if (strstr(dobrada, "nao foi isso") != NULL ||
                strstr(dobrada, "entendeu errado") != NULL ||
-               strstr(dobrada, "quis dizer outra coisa") != NULL) {
+               strstr(dobrada, "quis dizer outra coisa") != NULL ||
+               strstr(dobrada, "minha pergunta era outra") != NULL ||
+               strstr(dobrada, "nao era bem isso") != NULL ||
+               strstr(dobrada, "me expressei mal") != NULL ||
+               strstr(dobrada, "desviou do que perguntei") != NULL ||
+               strstr(dobrada, "corrige essa parte") != NULL ||
+               strstr(dobrada, "releia minha pergunta") != NULL ||
+               strstr(dobrada, "respondeu outra coisa") != NULL) {
         intent = "correction";
     } else if (strstr(dobrada, "mais curto") != NULL ||
                strstr(dobrada, "resuma") != NULL ||
                strstr(dobrada, "resumir") != NULL ||
                strstr(dobrada, "resumo") != NULL ||
-               strstr(dobrada, "mais resum") != NULL) {
+               strstr(dobrada, "mais resum") != NULL ||
+               strstr(dobrada, "mais objetivo") != NULL ||
+               strstr(dobrada, "so o essencial") != NULL ||
+               strstr(dobrada, "sem tanta explicacao") != NULL ||
+               strstr(dobrada, "uma frase") != NULL) {
         intent = "concise";
     } else if (strstr(dobrada, "mais contexto") != NULL ||
                strstr(dobrada, "mais detalhe") != NULL ||
@@ -382,8 +443,25 @@ static int responder_dataset_conversacional(Brain *brain,
                strstr(dobrada, "explica melhor") != NULL ||
                strstr(dobrada, "fale mais") != NULL ||
                strstr(dobrada, "pode continuar") != NULL ||
-               strstr(dobrada, "resposta mais completa") != NULL) {
+               strstr(dobrada, "resposta mais completa") != NULL ||
+               strstr(dobrada, "desenvolve") != NULL ||
+               strstr(dobrada, "aprofund") != NULL ||
+               strstr(dobrada, "entender melhor") != NULL ||
+               strstr(dobrada, "continua") != NULL ||
+               strstr(dobrada, "expande a resposta") != NULL ||
+               strstr(dobrada, "mais detalhes") != NULL ||
+               strstr(dobrada, "um pouco mais") != NULL ||
+               strstr(dobrada, "com um exemplo") != NULL) {
         intent = "detail";
+    } else if (strstr(dobrada, "pode esclarecer") != NULL ||
+               strstr(dobrada, "ficou confuso") != NULL ||
+               strstr(dobrada, "nao ficou claro") != NULL ||
+               strstr(dobrada, "explica de novo") != NULL ||
+               strstr(dobrada, "repete de outro jeito") != NULL ||
+               strstr(dobrada, "nao acompanhei") != NULL ||
+               strstr(dobrada, "me perdi nessa explicacao") != NULL ||
+               strstr(dobrada, "o que voce quis dizer") != NULL) {
+        intent = "clarify";
     }
     return intent != NULL &&
            dialogue_dataset_pick(brain->dialogue_dataset, intent, out,
