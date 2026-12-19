@@ -521,6 +521,56 @@ static int responder_continuacao_segura(const char *dobrada, char *out,
     return 1;
 }
 
+/* Responde a "oq foi?" somente quando o episodio imediatamente anterior
+ * mostra que o proprio Brain pediu esclarecimento. A leitura ocorre dentro
+ * do lock de brain_respond; conversas nao sao promovidas a fatos. */
+static int responder_oq_foi_contextual(Brain *brain, const char *dobrada,
+                                       char *out, size_t out_size)
+{
+    static const char marcador[] = " | Resposta: ";
+    const Episode *ultimo = NULL;
+    const char *cursor = NULL;
+    const char *separador = NULL;
+    const char *resposta = NULL;
+    char limpa[128];
+    char resposta_dobrada[256];
+
+    if (brain == NULL || brain->episodic == NULL ||
+        brain->episodic->count == 0 || dobrada == NULL || out == NULL ||
+        out_size == 0) {
+        return 0;
+    }
+    normalizar_fala_conversacional(dobrada, limpa, sizeof limpa);
+    if (strcmp(limpa, "oq foi") != 0 &&
+        strcmp(limpa, "o que foi") != 0 &&
+        strcmp(limpa, "que foi") != 0) {
+        return 0;
+    }
+
+    ultimo = &brain->episodic->episodes[brain->episodic->count - 1];
+    cursor = ultimo->text;
+    while ((cursor = strstr(cursor, marcador)) != NULL) {
+        separador = cursor;
+        cursor++;
+    }
+    if (separador == NULL) {
+        return 0;
+    }
+    resposta = separador + sizeof marcador - 1;
+    dobrar_acentos(resposta_dobrada, sizeof resposta_dobrada, resposta);
+    if (strstr(resposta_dobrada,
+               "pode reformular ou acrescentar um pouco de contexto") == NULL &&
+        strstr(resposta_dobrada,
+               "de um pouco de contexto que eu acompanho") == NULL) {
+        return 0;
+    }
+
+    snprintf(out, out_size,
+             "Eu só pedi mais contexto porque não entendi bem a mensagem "
+             "anterior. Pode explicar o que você quis dizer?");
+    return 1;
+}
+
 /* Identidade: o cerebro sabe quem e e quem o criou (conhecimento
  * embutido, nao depende de treino). Escreve a resposta e devolve 1. */
 static int responder_identidade(const char *dobrada, char *out,
@@ -1589,6 +1639,11 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
         responder_identidade(dobrada, rascunho, sizeof rascunho)) {
         sabia = 1;
         confianca = 0.9f;
+        snprintf(contexto, sizeof contexto, "%s", rascunho);
+    } else if (responder_oq_foi_contextual(brain, dobrada, rascunho,
+                                           sizeof rascunho)) {
+        sabia = 1;
+        confianca = 0.85f;
         snprintf(contexto, sizeof contexto, "%s", rascunho);
     } else if (responder_capital_tipada(brain, entrada, rascunho,
                                         sizeof rascunho, &sabia)) {

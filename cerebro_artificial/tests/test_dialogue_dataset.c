@@ -18,6 +18,72 @@ static unsigned int testes_total = 0;
     } \
 } while (0)
 
+static void teste_acompanhamento_oq_foi(void)
+{
+    Brain *sem_contexto = brain_create("Sem contexto");
+    Brain *com_contexto = brain_create("Com contexto");
+    Brain *pergunta_factual = brain_create("Pergunta factual");
+    char resposta[1024];
+    char pedido_contexto[1024];
+    unsigned int carregadas = 0;
+    unsigned int fatos_antes = 0;
+    int soube = 0;
+
+    TESTE(sem_contexto != NULL);
+    TESTE(com_contexto != NULL);
+    TESTE(pergunta_factual != NULL);
+    if (sem_contexto == NULL || com_contexto == NULL ||
+        pergunta_factual == NULL) {
+        brain_destroy(sem_contexto);
+        brain_destroy(com_contexto);
+        brain_destroy(pergunta_factual);
+        return;
+    }
+
+    fatos_antes = sem_contexto->semmem->count;
+    (void)brain_respond(sem_contexto, "oq foi?", resposta, sizeof resposta);
+    TESTE(strstr(resposta, "Eu só pedi mais contexto") == NULL);
+    TESTE(sem_contexto->semmem->count == fatos_antes);
+
+    TESTE(brain_dialogue_dataset_load_file(
+              com_contexto, "data/dataset_contexto_conversacional.tsv",
+              &carregadas) == 1);
+    TESTE(carregadas == 96);
+    fatos_antes = com_contexto->semmem->count;
+    soube = brain_respond(com_contexto, "sei bem", pedido_contexto,
+                          sizeof pedido_contexto);
+    TESTE(soube == 1);
+    TESTE(strstr(pedido_contexto, "reformular") != NULL &&
+          strstr(pedido_contexto, "contexto") != NULL);
+    soube = brain_respond(com_contexto, "oq foi?", resposta,
+                          sizeof resposta);
+    TESTE(soube == 1);
+    TESTE(strstr(resposta, "pedi mais contexto") != NULL);
+    TESTE(strstr(resposta, "mensagem anterior") != NULL);
+    TESTE(com_contexto->semmem->count == fatos_antes);
+    TESTE(gaps_count_open(com_contexto->gaps) == 0);
+
+    carregadas = 0;
+    TESTE(brain_dialogue_dataset_load_file(
+              pergunta_factual, "data/dataset_contexto_conversacional.tsv",
+              &carregadas) == 1);
+    soube = brain_respond(pergunta_factual, "sei bem", pedido_contexto,
+                          sizeof pedido_contexto);
+    TESTE(soube == 1);
+    fatos_antes = pergunta_factual->semmem->count;
+    soube = brain_respond(pergunta_factual,
+                          "qual é a capital do Japão?", resposta,
+                          sizeof resposta);
+    TESTE(soube == 0);
+    TESTE(strstr(resposta, "Não sei") != NULL);
+    TESTE(strstr(resposta, "Tóquio") == NULL);
+    TESTE(pergunta_factual->semmem->count == fatos_antes);
+
+    brain_destroy(sem_contexto);
+    brain_destroy(com_contexto);
+    brain_destroy(pergunta_factual);
+}
+
 int main(void)
 {
     Brain *brain = brain_create("Teste de conversas");
@@ -49,6 +115,8 @@ int main(void)
     TESTE(brain->semmem->count == fatos_antes);
     TESTE(brain->episodic->count == episodios_antes);
     TESTE(dialogue_dataset_count(brain->dialogue_dataset) == carregadas);
+
+    teste_acompanhamento_oq_foi();
 
     soube = brain_respond(brain, "Oi", saudacao_1, sizeof saudacao_1);
     TESTE(soube == 1);
