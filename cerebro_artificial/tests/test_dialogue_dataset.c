@@ -28,6 +28,7 @@ int main(void)
     char correcao[1024];
     char curta[1024];
     char nada[1024];
+    char incerta[1024];
     char sugestao[1024];
     char sugestao_2[1024];
     unsigned int carregadas = 0;
@@ -96,6 +97,11 @@ int main(void)
     TESTE(strstr(nada, "Tudo bem") != NULL ||
           strstr(nada, "Sem problema") != NULL ||
           strstr(nada, "Sem pressão") != NULL);
+    soube = brain_respond(brain, "bem sei lá", incerta, sizeof incerta);
+    TESTE(soube == 1);
+    TESTE(strstr(incerta, "assunto") != NULL ||
+          strstr(incerta, "ideia") != NULL ||
+          strstr(incerta, "tema") != NULL);
     soube = brain_respond(brain, "tipo oq?", sugestao, sizeof sugestao);
     TESTE(soube == 1);
     TESTE(strstr(sugestao, "música") != NULL ||

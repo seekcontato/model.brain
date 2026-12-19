@@ -31,9 +31,11 @@ referência v1.0 em [`../PLANO.md`](../PLANO.md).
 > das palavras da pergunta; a melhor lembrança **guia** a geração
 > (as palavras dela viram sementes extras e o candidato mais
 > próximo dela vence), e só se a geração não conseguir compor nada
-> a lembrança vira a resposta (limiar 2,0). Abaixo disso, "não
-> sei" + lacuna. "funcionar", "funciona" e "funciono" casam pelo
-> radical, e "vc" vira "você" na entrada. A geração compõe
+> a lembrança vira a resposta (limiar 2,0). Perguntas factuais sem evidência
+> suficiente são recusadas e registradas como lacunas; falas não interrogativas
+> ou palavras sem correspondência recebem um pedido de contexto, sem criar fatos
+> nem lacunas. "funcionar", "funciona" e "funciono" casam pelo radical, e "vc"
+> vira "você" na entrada. A geração compõe
 > sequências aprendidas e pode errar o sentido — é um gerador, não
 > um oráculo. Ele sabe quem é (Cérebro Neural, criado pelo Sergio)
 > e responde saudações ("oi", "olá", "bom dia") com uma saudação
@@ -99,6 +101,13 @@ memória semântica: carregar seus exemplos não cria fatos nem episódios, e n�
 altera os pesos do modelo. `/conversas` permite trocar o conjunto ativo por
 outro TSV válido durante a sessão. A seleção é por intenção, não por aprendizado
 personalizado; o Brain ainda não aprende com respostas ou correções do usuário.
+`bem sei lá` é tratado como uma resposta leve de intenção `idle_nothing`. Quando
+uma palavra isolada ou uma formulação maior não tem correspondência, o diálogo
+pede contexto em vez de encerrar com "Não sei responder". Isso não vale para
+perguntas factuais sem evidência, que continuam recusadas sem gerar uma resposta
+inventada. `o que comer?` mantém a rota de sugestão: com contexto aprendido como
+`Quero comer arroz e feijão.`, o cérebro pode recuperar "Comer arroz e feijão.";
+sem contexto pertinente, pede esclarecimento.
 
 Exemplo:
 
@@ -406,7 +415,7 @@ recebe o feedback. O vínculo é explícito e persistível:
 make test
 ```
 
-Roda 13 binários de teste (3.631 testes no total):
+Roda 13 binários de teste (3.646 testes no total):
 
 | Teste | Cobre |
 | --- | --- |
@@ -419,10 +428,10 @@ Roda 13 binários de teste (3.631 testes no total):
 | `test_autonomous` (453) | Aprendizado autônomo: texto/arquivo/pasta, comparação da pasta `--auto` com `--ler`, tipos Country/City e alias EUA após checkpoint, desconhecidos fail-closed, inferência sustentada, lixo ignorado, lacunas e limites |
 | `test_training` (97) | Treino: reforço, etapas/retomada, equivalência de treino direto/retomado com corpus tipado e alias EUA, corpus padrão versus `/ler`, `Unknown` e capitais ambíguas fail-closed após checkpoint |
 | `test_neural_storage` (996) | Cabeçalho v2 little-endian, round-trip, limites, truncamento em cada prefixo de fixtures v1/v2, contagens maliciosas, bytes extras e fixture v1 |
-| `test_respostas` (97) | Respostas melhores: inferência de categoria, consulta direta de “de”, desconhecimento seguro diante de fatos ausentes ou invertidos, identidade, saudações, checkpoint legado e benchmark de latência (`CLOCK_MONOTONIC`, 300 chamadas, 1.304 episódios fixos) |
-| `test_geracao` (78) | Resposta generativa: gerar com palavras aprendidas, trava de assunto desconhecido, término (máx. 20 palavras, sem loop/repetição), corte do fim (nunca termina em palavra de função), múltiplas sementes (vence o candidato mais próximo do guia; sem guia, a frase válida mais longa), "como vc pode", geração após carregar checkpoint v2 |
-| `test_autoregressivo` (108) | Resposta autorregressiva (1.2.0): fato com objeto completo, reparo de fato malformado no load v1, trigrama com backoff e sem emenda de frases, raiz da palavra, abreviações e truncamento em fronteira UTF-8, autorregressivo primeiro com a memória como guia |
-| `test_dialogue_dataset` (32) | Carga de 96 padrões, dez intenções, variação de saudações, acompanhamentos “nada”/“tipo oq?”, preservação de fatos e do dataset ativo após erro |
+| `test_respostas` (110) | Respostas melhores: inferência de categoria, consulta direta de “de”, desconhecimento factual seguro, fallback para formulações desconhecidas, identidade, saudações, checkpoint legado e benchmark de latência (`CLOCK_MONOTONIC`, 300 chamadas, 1.304 episódios fixos) |
+| `test_geracao` (78) | Resposta generativa: geração com palavras aprendidas, recusa de pergunta factual sem evidência antes/depois de checkpoint, término (máx. 20 palavras, sem loop/repetição), corte do fim, múltiplas sementes e geração após carregar checkpoint v2 |
+| `test_autoregressivo` (108) | Resposta autorregressiva (1.2.0): fato com objeto completo, reparo de fato malformado no load v1, pergunta sem evidência recusada, trigrama com backoff e sem emenda de frases, raiz da palavra, abreviações e truncamento em fronteira UTF-8 |
+| `test_dialogue_dataset` (34) | Carga de 96 padrões, dez intenções, variação de saudações, acompanhamentos “nada”/“tipo oq?”/“bem sei lá”, preservação de fatos e do dataset ativo após erro |
 
 > **Compatibilidade de checkpoints:** novas gravações de `networks.bin` usam
 > a versão portátil 2; o carregador mantém leitura de checkpoints v1. Como o

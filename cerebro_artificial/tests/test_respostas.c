@@ -203,7 +203,7 @@ static void teste_melhor_lembranca(void)
     brain_destroy(b);
 }
 
-/* ---------- Limiar de relevancia: sem relacao -> "nao sei" ---------- */
+/* ---------- Limiar de relevancia: sem relacao -> pede contexto ---------- */
 
 static void teste_limiar_relevancia(void)
 {
@@ -216,14 +216,16 @@ static void teste_limiar_relevancia(void)
         return;
     }
     ensinar_demo(b);
-    /* Pedido sem relacao com o treino: antes trazia "estude em blocos
-     * curtos" e "o cafe e uma bebida"; agora admite que nao sabe. */
+    /* Pedido sem relacao com o treino pede contexto, sem reciclar fatos
+     * laterais como resposta. */
     soube = brain_respond(b, "faça o need for speed em 3d tipo saindo a cara de jogo em html multiplataforma uma cidades gigante",
                           resposta, sizeof resposta);
-    TESTE(soube == 0);
-    TESTE(strstr(resposta, "Não sei") != NULL);
+    TESTE(soube == 1);
+    TESTE(strstr(resposta, "contexto") != NULL ||
+          strstr(resposta, "reformular") != NULL);
     TESTE(strstr(resposta, "Estude em blocos") == NULL);
     TESTE(strstr(resposta, "café é uma bebida") == NULL);
+    TESTE(auto_gaps_abertas(b) == 0);
     /* Pergunta sobre algo que nao foi ensinado tambem nao sabe. */
     soube = brain_respond(b, "qual é a capital do japão?", resposta,
                           sizeof resposta);
@@ -378,6 +380,44 @@ static void teste_saudacoes(void)
     /* Saudacao nao vira lacuna de conhecimento. */
     TESTE(gaps_count(b->gaps) == 0);
     TESTE(auto_gaps_abertas(b) == 0);
+    brain_destroy(b);
+}
+
+/* ---------- Fallback natural sem inventar fatos ---------- */
+
+static void teste_fallback_conversacional_seguro(void)
+{
+    Brain *b = brain_create("Teste");
+    char resposta[1024];
+    unsigned int fatos_antes = 0;
+    int soube = 0;
+
+    TESTE(b != NULL);
+    if (b == NULL) {
+        return;
+    }
+    fatos_antes = b->semmem->count;
+    soube = brain_respond(b, "bem sei lá", resposta, sizeof resposta);
+    TESTE(soube == 1);
+    TESTE(strstr(resposta, "contexto") != NULL ||
+          strstr(resposta, "adivinhar") != NULL);
+    TESTE(auto_gaps_abertas(b) == 0);
+    TESTE(b->semmem->count == fatos_antes);
+    brain_destroy(b);
+
+    b = brain_create("Teste");
+    TESTE(b != NULL);
+    if (b == NULL) {
+        return;
+    }
+    fatos_antes = b->semmem->count;
+    soube = brain_respond(b, "cerebro", resposta, sizeof resposta);
+    TESTE(soube == 1);
+    TESTE(strstr(resposta, "palavra") != NULL);
+    TESTE(strstr(resposta, "contexto") != NULL);
+    TESTE(strstr(resposta, "Não sei responder") == NULL);
+    TESTE(auto_gaps_abertas(b) == 0);
+    TESTE(b->semmem->count == fatos_antes);
     brain_destroy(b);
 }
 
@@ -587,6 +627,7 @@ int main(void)
     teste_relacao_de_direta();
     teste_identidade();
     teste_saudacoes();
+    teste_fallback_conversacional_seguro();
     teste_checkpoint_v1();
     teste_desempenho();
     printf("\nrespostas: %u passaram, %u falharam\n", testes_passaram,

@@ -463,14 +463,16 @@ static void teste_geracao_no_chat(void)
         return;
     }
     ensinar_chat(b);
-    /* Sem memoria forte, mas com palavras conhecidas: gera. */
+    /* Pergunta factual sem evidencia correspondente nao pode usar o
+     * preditor para inventar uma resposta com fatos laterais. */
     soube = brain_respond(b, "o que o gato come?", resposta,
                           sizeof resposta);
-    TESTE(soube == 1);
-    TESTE(strstr(resposta, "sofá") != NULL);
-    TESTE(strstr(resposta, "Não sei") == NULL);
-    TESTE(contar_palavras(resposta) <= GERACAO_MAX_PALAVRAS);
-    TESTE(tem_repeticao_tripla(resposta) == 0);
+    TESTE(soube == 0);
+    TESTE(strstr(resposta, "informação suficiente") != NULL ||
+          strstr(resposta, "Não sei") != NULL);
+    TESTE(strstr(resposta, "sofá") == NULL);
+    TESTE(strstr(resposta, "ração") == NULL);
+    TESTE(gaps_count(b->gaps) >= 1);
     /* O template estrito usa o Country e o candidato City explícitos e
      * retorna o fato de capital aprendido, sem passar pela geração. */
     soube = brain_respond(b, "qual é a capital da frança?", resposta,
@@ -562,10 +564,11 @@ static void teste_geracao_checkpoint(void)
     TESTE(brain_load(b2, dir) == 1);
     soube = brain_respond(b2, "o que o gato come?", resposta,
                           sizeof resposta);
-    TESTE(soube == 1);
-    TESTE(strstr(resposta, "sofá") != NULL);
+    TESTE(soube == 0);
+    TESTE(strstr(resposta, "sofá") == NULL);
     /* A geracao reconstruiu os bigramas na primeira resposta que
-     * precisou do preditor (o checkpoint nao os salva). */
+     * precisou do preditor; mesmo assim, a pergunta sem evidencia foi
+     * recusada em vez de respondida por associacao lateral. */
     TESTE(autoreg_pair_count(b2->autoreg) > 0);
     /* E a memoria continua guiando a geracao depois da carga. */
     soube = brain_respond(b2, "qual é a capital da frança?", resposta,

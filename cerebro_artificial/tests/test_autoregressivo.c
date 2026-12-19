@@ -1,8 +1,8 @@
 /* test_autoregressivo.c - Testes da versao 1.2.0: o cerebro responde
  * como modelo autorregressivo de verdade.
  * Cobre: extrair_fato com objeto completo + reparo do fato
- * malformado no load do checkpoint v1; autorregressivo primeiro
- * (a resposta e gerada, com a memoria como guia); trigrama com
+ * malformado no load do checkpoint v1; geracao direta e recusa de
+ * perguntas factuais sem evidencia; trigrama com
  * backoff (desempata "o gato dorme" de "o cachorro dorme"); raiz
  * da palavra e abreviacoes ("como vc funcionar" acha "funciona").
  * Usa assert e imprime quantos testes passaram.
@@ -198,13 +198,13 @@ static void teste_reparo_fato_malformado(void)
     /* Fato legitimo de uma palavra nao muda. */
     TESTE(semmem_fact_confidence(b2->semmem, "capital", "é", "paris") >=
           0.9f);
-    /* E a pergunta passa a responder certo, pela geracao. */
+    /* A consulta usa o fato completo restaurado do checkpoint. */
     soube = brain_respond(b2, "como vc funcionar", resposta,
                           sizeof resposta);
     TESTE(soube == 1);
     TESTE(strstr(resposta, "processar") != NULL);
     TESTE(strstr(resposta, "funcionar é respostas") == NULL);
-    TESTE(resposta[0] == 'F'); /* gerada, nao a copia da lembranca */
+    TESTE(resposta[0] == 'F' || resposta[0] == 'f');
     brain_destroy(b2);
     remover_diretorio_teste(dir);
 }
@@ -452,14 +452,14 @@ static void teste_autorregressivo_primeiro(void)
     brain_learn_text(b, "França é um país", 1);
     brain_learn_text(b, "Paris é uma cidade", 1);
     brain_learn_text(b, "A capital da França é Paris", 1);
-    /* Pergunta sem lembranca forte: a resposta e GERADA com as
-     * palavras aprendidas — nao e a copia literal de nenhuma
-     * lembranca como resposta pronta. */
+    /* Pergunta factual sem evidencia: frases relacionadas por palavras
+     * nao bastam para concluir o que o gato come. */
     soube = brain_respond(b, "o que o gato come?", resposta,
                           sizeof resposta);
-    TESTE(soube == 1);
-    TESTE(strstr(resposta, "sofá") != NULL);
-    TESTE(resposta[0] == 'G'); /* gerada ("Gato..."), nao lembranca */
+    TESTE(soube == 0);
+    TESTE(strstr(resposta, "informação suficiente") != NULL);
+    TESTE(strstr(resposta, "sofá") == NULL &&
+          strstr(resposta, "ração") == NULL);
     /* A consulta estrita responde com o fato aprendido porque o país
      * consultado e a cidade candidata têm tipos explícitos. */
     soube = brain_respond(b, "qual é a capital da frança?", resposta,

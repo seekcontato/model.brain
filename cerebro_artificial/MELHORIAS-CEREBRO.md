@@ -7,8 +7,16 @@ Registro do que foi implementado por etapa do plano de referência v1.0
 
 - Linguagem: **C11**, só biblioteca padrão + Pthreads.
 - Compilação: `make` com `-std=c11 -Wall -Wextra -O2` — **0 erros, 0 warnings**.
-- Testes: **3.631/3.631 passaram** (`make all && make test`): entrada 9, neurônios 152, linguagem 279, memória 279, aprendizado 202, integração 849, autônomo 453, treino 97, armazenamento neural 996, respostas 97, geração 78, autorregressão 108 e dataset conversacional 32; zero warnings.
-- A versão de 24 exemplos foi publicada no `main` em `c3e766758bd3aa36d45bfde771b68e4f402637a3`; a expansão local para 96 exemplos permanece sem commit/push.
+- Testes: **3.646/3.646 passaram** (`make all && make test`): entrada 9, neurônios 152, linguagem 279, memória 279, aprendizado 202, integração 849, autônomo 453, treino 97, armazenamento neural 996, respostas 110, geração 78, autorregressão 108 e dataset conversacional 34; zero warnings.
+- A versão de 24 exemplos foi publicada no `main` em `c3e766758bd3aa36d45bfde771b68e4f402637a3`; a expansão para 96 exemplos está no `main` em `48651ad22d25ea9cfae67b8df2e458a8a2ce6275`. A melhoria descrita abaixo permanece local, sem commit/push.
+
+## Continuidade conversacional para entradas desconhecidas
+
+- No CLI, “bem sei lá” e “cerebro” antes terminavam em “Não sei responder”. Agora `bem sei lá` é tratado como uma resposta leve da intenção `idle_nothing` do dataset; uma palavra isolada desconhecida recebe um convite para explicar o que a pessoa quer saber/comentar, e formulações maiores sem correspondência recebem um pedido de reformulação ou contexto. Esses fallbacks conversacionais não criam fatos semânticos nem lacunas; entrada vazia continua sem resposta.
+- Perguntas factuais desconhecidas seguem um caminho separado: o diálogo tenta recuperar evidência relevante e recusa com informação insuficiente quando não encontra suporte, sem usar a geração autorregressiva para completar um fato. A regressão “o que o gato come?” confirma a recusa apesar de episódios laterais sobre o gato dormir no sofá e o cachorro comer ração, tanto antes quanto depois de recarregar o checkpoint.
+- O pedido de sugestão “o que comer?” permanece fora do bloqueio factual. Com a experiência pertinente “Quero comer arroz e feijão.”, a regressão e o smoke test CLI respondem “Comer arroz e feijão.”; sem contexto aprendido relevante, o diálogo pede esclarecimento em vez de adivinhar.
+- `test_respostas` cobre a formulação longa desconhecida e o fallback genérico para “bem sei lá”/“cerebro”; `test_dialogue_dataset` cobre o mapeamento de “bem sei lá” para a intenção conversacional sem criar fatos. `test_geracao` e `test_autoregressivo` verificam as recusas factuais sem evidência.
+- Smoke test do CLI com o dataset de 96 exemplos confirmou as respostas de conversa, a recusa para “qual é a capital de Zentoria?” e a sugestão com contexto aprendido. `make all && make test`: **3.646/3.646**, sem falhas ou warnings; `git diff --check` limpo.
 
 ## Limites de sequência no treino autoregressivo
 

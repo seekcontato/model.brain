@@ -400,6 +400,8 @@ static int responder_dataset_conversacional(Brain *brain,
     normalizar_fala_conversacional(dobrada, limpa, sizeof limpa);
     if (strcmp(limpa, "nada") == 0 ||
         strcmp(limpa, "nada por enquanto") == 0 ||
+        strcmp(limpa, "bem sei la") == 0 ||
+        strcmp(limpa, "sei la") == 0 ||
         strcmp(limpa, "nao tenho nada em mente") == 0 ||
         strcmp(limpa, "to sem assunto") == 0 ||
         strcmp(limpa, "nao tenho assunto") == 0 ||
@@ -466,6 +468,57 @@ static int responder_dataset_conversacional(Brain *brain,
     return intent != NULL &&
            dialogue_dataset_pick(brain->dialogue_dataset, intent, out,
                                  (unsigned int)out_size);
+}
+
+/* Esta forma e um pedido de sugestao, nao uma pergunta factual. Mantem o
+ * exemplo de recomendacao de comida; perguntas factuais sem resposta passam
+ * pelo caminho conservador em vez de receber texto autoregressivo incerto. */
+static int pergunta_pede_sugestao(const char *texto)
+{
+    char dobrada[ENTRADA_DOBRADA_TAMANHO];
+    char limpa[128];
+
+    if (texto == NULL) {
+        return 0;
+    }
+    dobrar_acentos(dobrada, sizeof dobrada, texto);
+    normalizar_fala_conversacional(dobrada, limpa, sizeof limpa);
+    return strcmp(limpa, "o que comer") == 0;
+}
+
+/* Fallback conversacional seguro: pergunta pelo sentido em vez de completar
+ * uma alegacao que nao foi aprendida. */
+static int responder_continuacao_segura(const char *dobrada, char *out,
+                                        size_t out_size)
+{
+    char limpa[128];
+    char palavras[16][64];
+    int quantidade = 0;
+
+    if (out == NULL || out_size == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    if (dobrada == NULL) {
+        return 0;
+    }
+    normalizar_fala_conversacional(dobrada, limpa, sizeof limpa);
+    quantidade = extrair_palavras(limpa, palavras, 16);
+    if (quantidade == 0) {
+        return 0;
+    }
+    if (quantidade == 1) {
+        snprintf(out, out_size,
+                 "Você mandou só uma palavra. O que gostaria de saber ou "
+                 "comentar sobre ela? Se quiser, dê um pouco de contexto "
+                 "que eu acompanho.");
+    } else {
+        snprintf(out, out_size,
+                 "Ainda não entendi bem o que você quis dizer. Pode "
+                 "reformular ou acrescentar um pouco de contexto? Quero "
+                 "acompanhar sem adivinhar.");
+    }
+    return 1;
 }
 
 /* Identidade: o cerebro sabe quem e e quem o criou (conhecimento
@@ -1552,17 +1605,29 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
             sabia = 1;
             confianca = 0.85f;
             snprintf(contexto, sizeof contexto, "%s", rascunho);
+        } else if (auto_eh_pergunta(entrada) &&
+                   !pergunta_pede_sugestao(entrada)) {
+            char evidencia[RESPOSTA_TAMANHO];
+
+            if (buscar_melhor_resposta(brain, entrada, evidencia,
+                                       sizeof evidencia)) {
+                snprintf(rascunho, sizeof rascunho, "%s", evidencia);
+                sabia = 1;
+                confianca = 0.8f;
+            } else {
+                snprintf(rascunho, sizeof rascunho,
+                         "Ainda não tenho informação suficiente para "
+                         "responder isso, Senhor. Pode reformular ou dar "
+                         "mais contexto? Prefiro não adivinhar um fato.");
+                sabia = 0;
+                confianca = 0.2f;
+            }
+            snprintf(contexto, sizeof contexto, "%s", rascunho);
         } else {
-        /* (3) AUTORREGRESSIVO PRIMEIRO: a resposta e GERADA palavra
-         * por palavra com o preditor (trigrama com backoff), usando
-         * as palavras da pergunta como contexto. A melhor lembranca
-         * GUIA a geracao (as palavras dela viram sementes extras),
-         * em vez de entregar a resposta pronta. So se a geracao
-         * nao conseguir compor nada a lembranca vira a resposta
-         * (limiar 2.0, como antes); sem ela, "nao sei". A resposta
-         * gerada tem confianca menor que a da memoria (0,5 contra
-         * 0,8): ela compoe sequencias aprendidas, nao recupera um
-         * fato. */
+        /* (3) AUTORREGRESSIVO PRIMEIRO para falas e pedidos abertos:
+         * perguntas desconhecidas sem suporte foram recusadas acima.
+         * A melhor lembranca guia a geracao; se a geracao falhar, a
+         * lembranca ainda pode responder diretamente. */
         int gerou = 0;
         int tem_guia = 0;
         char guia[RESPOSTA_TAMANHO];
@@ -1584,7 +1649,11 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
             snprintf(rascunho, sizeof rascunho, "%s", guia);
             sabia = 1;
         }
-        confianca = sabia ? (gerou ? 0.5f : 0.8f) : 0.2f;
+        if (!sabia && responder_continuacao_segura(
+                          dobrada, rascunho, sizeof rascunho)) {
+            sabia = 1;
+        }
+        confianca = gerou ? 0.5f : (tem_guia ? 0.8f : 0.3f);
         snprintf(contexto, sizeof contexto, "%s", rascunho);
         }
     }
