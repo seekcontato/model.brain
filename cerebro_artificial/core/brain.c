@@ -5,6 +5,7 @@
 #include "core/brain.h"
 
 #include "communication/dialogue.h"
+#include "communication/dialogue_dataset.h"
 #include "learning/autonomous_learning.h"
 #include "learning/plasticity.h"
 #include "memory/consolidation.h"
@@ -184,6 +185,10 @@ Brain *brain_create(const char *name)
     if (brain->wordgen == NULL || brain->autoreg == NULL) {
         goto falhou;
     }
+    brain->dialogue_dataset = dialogue_dataset_create();
+    if (brain->dialogue_dataset == NULL) {
+        goto falhou;
+    }
 
     /* Memoria. */
     brain->distmem = distmem_create();
@@ -287,6 +292,10 @@ void brain_destroy(Brain *brain)
     if (brain->autoreg != NULL) {
         autoreg_destroy(brain->autoreg);
         brain->autoreg = NULL;
+    }
+    if (brain->dialogue_dataset != NULL) {
+        dialogue_dataset_destroy(brain->dialogue_dataset);
+        brain->dialogue_dataset = NULL;
     }
     if (brain->wordgen != NULL) {
         wordgen_destroy(brain->wordgen);

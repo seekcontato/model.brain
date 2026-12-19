@@ -83,11 +83,20 @@ Comandos dentro do chat:
 | `/aprender <texto>` | Ensina um fato ou texto novo ao cérebro |
 | `/pensar <pergunta>` | Raciocina com profundidade e responde com a confiança |
 | `/ler <arquivo.txt>` | Lê um arquivo .txt e aprende sozinho dele |
+| `/conversas <arquivo.tsv>` | Carrega um dataset de respostas conversacionais |
 | `/lacunas` | Mostra as perguntas sem resposta (lacunas abertas) |
 | `/auto <pasta> [checkpoint]` | Aprende de todos os .txt da pasta e salva checkpoint |
 | `/treinar <arquivo.txt> [epocas] [frases_por_etapa] [dir] [max_etapas]` | Treina em épocas e etapas, com relatório |
 | `/retomar <dir_treino> [max_etapas]` | Continua um treino pausado de onde parou |
 | `/salvar <dir>` | Salva um checkpoint no diretório |
+
+Ao iniciar no diretório `cerebro_artificial`, o chat carrega
+`data/dataset_contexto_conversacional.tsv`, com 24 exemplos em oito intenções
+conversacionais. O conjunto ajuda a selecionar respostas de saudação e de
+intenções reconhecidas; seus exemplos não são tratados como fatos semânticos e
+não alteram os pesos do modelo. `/conversas` permite trocar o conjunto ativo por
+outro TSV válido durante a sessão. Esta primeira versão não aprende ainda com
+respostas ou correções do usuário.
 
 Exemplo:
 
@@ -395,7 +404,7 @@ recebe o feedback. O vínculo é explícito e persistível:
 make test
 ```
 
-Roda 12 binários de teste (3.476 testes no total):
+Roda 13 binários de teste (3.621 testes no total):
 
 | Teste | Cobre |
 | --- | --- |
@@ -404,13 +413,14 @@ Roda 12 binários de teste (3.476 testes no total):
 | `test_language` (279) | Alfabeto Breg, caracteres, léxico, morfologia, semântica, sintaxe, criação lexical, autorregressão e validação estrita de UTF-8 |
 | `test_memory` (279) | Memória distribuída, episódica, semântica, inferência em cadeia, relações diretas e bloqueio de inferências não sustentadas, associativa, consolidação, esquecimento |
 | `test_learning` (202) | Plasticidade seletiva por conteúdo, vínculos lexicais, colisão de IDs, entradas inválidas, concorrência da fila, neurogênese, poda, metabolismo, intenções e raciocínio |
-| `test_brain` (735) | Integração, checkpoint adaptativo, round-trip de vínculos, retomada de aprendizado, alias direcional explícito, recusas de declarações negativas/interrogativas, resolução estrita de capital incluindo a forma elíptica, limites de carga e salvamento transacional |
+| `test_brain` (849) | Integração, checkpoint adaptativo, round-trip de vínculos, retomada de aprendizado, alias direcional explícito, recusas de declarações negativas/interrogativas, resolução estrita de capital incluindo a forma elíptica, limites de carga e salvamento transacional |
 | `test_autonomous` (453) | Aprendizado autônomo: texto/arquivo/pasta, comparação da pasta `--auto` com `--ler`, tipos Country/City e alias EUA após checkpoint, desconhecidos fail-closed, inferência sustentada, lixo ignorado, lacunas e limites |
 | `test_training` (97) | Treino: reforço, etapas/retomada, equivalência de treino direto/retomado com corpus tipado e alias EUA, corpus padrão versus `/ler`, `Unknown` e capitais ambíguas fail-closed após checkpoint |
 | `test_neural_storage` (996) | Cabeçalho v2 little-endian, round-trip, limites, truncamento em cada prefixo de fixtures v1/v2, contagens maliciosas, bytes extras e fixture v1 |
 | `test_respostas` (97) | Respostas melhores: inferência de categoria, consulta direta de “de”, desconhecimento seguro diante de fatos ausentes ou invertidos, identidade, saudações, checkpoint legado e benchmark de latência (`CLOCK_MONOTONIC`, 300 chamadas, 1.304 episódios fixos) |
 | `test_geracao` (78) | Resposta generativa: gerar com palavras aprendidas, trava de assunto desconhecido, término (máx. 20 palavras, sem loop/repetição), corte do fim (nunca termina em palavra de função), múltiplas sementes (vence o candidato mais próximo do guia; sem guia, a frase válida mais longa), "como vc pode", geração após carregar checkpoint v2 |
-| `test_autoregressivo` (99) | Resposta autorregressiva (1.2.0): fato com objeto completo, reparo de fato malformado no load v1, trigrama com backoff e sem emenda de frases, raiz da palavra, abreviações e truncamento em fronteira UTF-8, autorregressivo primeiro com a memória como guia |
+| `test_autoregressivo` (108) | Resposta autorregressiva (1.2.0): fato com objeto completo, reparo de fato malformado no load v1, trigrama com backoff e sem emenda de frases, raiz da palavra, abreviações e truncamento em fronteira UTF-8, autorregressivo primeiro com a memória como guia |
+| `test_dialogue_dataset` (22) | Carga validada do TSV, intenções, seleção rotativa e preservação do dataset ativo após erro |
 
 > **Compatibilidade de checkpoints:** novas gravações de `networks.bin` usam
 > a versão portátil 2; o carregador mantém leitura de checkpoints v1. Como o
@@ -452,11 +462,11 @@ cerebro_artificial/
 ├── memory/        (distributed_memory, episodic_memory, semantic_memory, associative_memory, consolidation, forgetting)
 ├── learning/      (continuous_learning, plasticity, neurogenesis, neural_death, experience, knowledge_gap, autonomous_learning, training)
 ├── metabolism/    (cognitive_metabolism, energy_budget, activity_control)
-├── communication/ (dialogue, input, output)
+├── communication/ (dialogue, dialogue_dataset, input, output)
 ├── storage/       (neural_storage, vocabulary_storage, checkpoint)
 ├── security/      (permissions, limits)
-├── tests/         (test_neurons, test_memory, test_language, test_learning, test_brain, test_autonomous, test_training)
-└── data/          (brain, vocabulary, memory, checkpoints, fatos_exemplo.txt, corpus_treino_exemplo.txt)
+├── tests/         (test_neurons, test_memory, test_language, test_learning, test_brain, test_autonomous, test_training, test_dialogue_dataset)
+└── data/          (brain, vocabulary, memory, checkpoints, fatos_exemplo.txt, corpus_treino_exemplo.txt, dataset_contexto_conversacional.tsv)
 ```
 
 ## Alfabeto Breg v1.0

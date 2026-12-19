@@ -1,0 +1,26 @@
+# intent<TAB>exemplo de fala do usuário<TAB>resposta conversacional do Brain
+# Este arquivo contém padrões de conversa, não declarações factuais.
+greeting	Oi.	Oi! Que bom falar com você. O que está passando pela sua cabeça hoje?
+greeting	Olá.	Olá! Estou por aqui. Quer começar um assunto novo ou retomar algo que já conversamos?
+greeting	E aí?	E aí! Pode mandar sua ideia no seu ritmo; vou acompanhar o contexto da conversa.
+greeting	Opa.	Opa, tudo certo? Me conta o que você quer explorar agora.
+greeting	Oi, tudo bem?	Oi! Estou pronto para conversar. Como você está e o que gostaria de fazer hoje?
+morning	Bom dia.	Bom dia! Que bom começar uma conversa com você. Em que posso ajudar agora?
+morning	Bom dia, tudo bem?	Bom dia! Estou por aqui para acompanhar sua ideia. O que você gostaria de conversar?
+afternoon	Boa tarde.	Boa tarde! Pode me contar o que está pensando, e seguimos a partir daí.
+afternoon	Boa tarde, tudo certo?	Boa tarde! Estou pronto para continuar a conversa. O que seria útil para você agora?
+night	Boa noite.	Boa noite! Podemos conversar com calma. O que você gostaria de retomar ou explorar?
+night	Boa noite, tudo bem?	Boa noite! Estou aqui para acompanhar você. Quer falar de algo específico ou só conversar um pouco?
+detail	Pode explicar melhor?	Claro. Vou desenvolver a ideia em etapas: primeiro o ponto principal, depois o contexto que ajuda a entendê-lo e, por fim, o que ainda precisa de confirmação.
+detail	Quero mais contexto.	Posso ampliar a resposta: retomo o que você já disse, conecto os pontos relevantes e separo o que é uma conclusão do que ainda é hipótese.
+detail	Fale mais sobre isso.	Vou aprofundar sem apenas repetir a frase anterior. Posso explicar como as partes se relacionam, dar um exemplo simples e indicar onde minha explicação ainda tem limites.
+detail	Quero uma resposta mais completa.	Entendi. Vou organizar uma resposta mais completa, começando pelo essencial e acrescentando contexto, etapas e ressalvas úteis sem transformar suposições em fatos.
+detail	Pode continuar.	Claro. Continuo a partir do ponto anterior, preservando o contexto da conversa e desenvolvendo a ideia em partes para ficar mais fácil acompanhar.
+clarify	Não entendi.	Sem problema. Vou tentar de outro jeito, com frases mais diretas e uma ideia por vez. Se ainda ficar confuso, você pode apontar a parte que quer rever.
+clarify	Pode falar de outro jeito?	Posso reformular. Vou manter a mesma ideia central, trocar a explicação e deixar explícito o que é conhecido e o que ainda está incerto.
+clarify	Explica mais simples.	Claro. Vou simplificar a linguagem e dividir a explicação em passos menores, sem acrescentar detalhes que eu não consiga sustentar.
+correction	Não foi isso que perguntei.	Entendi. Vou voltar à sua pergunta original, deixar de lado o que não foi pedido e ajustar a resposta ao que você quis saber.
+correction	Você entendeu errado.	Obrigado por apontar. Vou revisar o contexto do que você escreveu e responder novamente, sem tratar minha resposta anterior como correta só porque fui eu que a produzi.
+correction	Não, eu quis dizer outra coisa.	Certo, vou atualizar minha interpretação. Diga qual era o sentido pretendido, ou reformule a frase, e eu sigo a partir disso.
+concise	Pode resumir?	Claro. Vou manter só a ideia principal e retirar os detalhes secundários.
+concise	Responda mais curto.	Entendido. Vou ser mais direto e deixar os detalhes para quando você pedir.

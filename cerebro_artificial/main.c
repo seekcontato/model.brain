@@ -4,7 +4,7 @@
  *        [--treinar <arquivo.txt> [epocas] [frases_por_etapa] [dir]
  *          [max_etapas]] [--retomar <dir_treino> [max_etapas]]
  * Comandos: /sair, /status, /memoria, /salvar <dir>, /aprender <texto>,
- * /pensar <pergunta>, /ler <arquivo.txt>, /lacunas,
+ * /pensar <pergunta>, /ler <arquivo.txt>, /conversas <arquivo.tsv>, /lacunas,
  * /auto <pasta> [checkpoint],
  * /treinar <arquivo.txt> [epocas] [frases_por_etapa] [dir] [max_etapas],
  * /retomar <dir_treino> [max_etapas]. EOF (Ctrl+D) encerra como /sair.
@@ -16,6 +16,7 @@
 #include "communication/input.h"
 #include "communication/output.h"
 #include "communication/dialogue.h"
+#include "communication/dialogue_dataset.h"
 #include "core/brain.h"
 #include "language/lexical_network.h"
 #include "learning/autonomous_learning.h"
@@ -304,11 +305,24 @@ int main(int argc, char **argv)
         }
     }
 
+    /* Padrões de conversa são carregados fora das rotas de fatos. */
+    {
+        unsigned int exemplos = 0;
+
+        if (brain_dialogue_dataset_load_file(
+                brain, "data/dataset_contexto_conversacional.tsv",
+                &exemplos)) {
+            printf("[diálogo] %u padrões conversacionais carregados; sem "
+                   "alterar fatos.\n", exemplos);
+        }
+    }
+
     printf("Olá, Senhor. Sou o %s, pronto para conversar e aprender.\n",
            brain->name);
     printf("Comandos: /sair, /status, /memoria, /salvar <dir>,\n"
            "          /aprender <texto>, /pensar <pergunta>,\n"
            "          /ler <arquivo.txt>, /lacunas,\n"
+           "          /conversas <arquivo.tsv>,\n"
            "          /auto <pasta> [checkpoint],\n"
            "          /treinar <arquivo.txt> [epocas] [frases_por_etapa]\n"
            "                   [dir] [max_etapas],\n"
@@ -356,6 +370,23 @@ int main(int argc, char **argv)
                 } else {
                     output_print_status("Não consegui ler esse arquivo.");
                 }
+            }
+        } else if (strcmp(linha, "/conversas") == 0) {
+            output_print_status("Uso: /conversas <arquivo.tsv>");
+        } else if (strncmp(linha, "/conversas ", 11) == 0) {
+            const char *arquivo = linha + 11;
+            unsigned int exemplos = 0;
+
+            if (arquivo[0] == '\0') {
+                output_print_status("Uso: /conversas <arquivo.tsv>");
+            } else if (brain_dialogue_dataset_load_file(
+                           brain, arquivo, &exemplos)) {
+                printf("[diálogo] %u padrões carregados; exemplos não são "
+                       "fatos semânticos.\n", exemplos);
+                fflush(stdout);
+            } else {
+                output_print_status("Não consegui carregar esse dataset de "
+                                    "conversas; o conjunto ativo foi mantido.");
             }
         } else if (strncmp(linha, "/auto ", 6) == 0) {
             const char *resto = linha + 6;

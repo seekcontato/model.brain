@@ -27,6 +27,7 @@
  * uma varredura por palavra da pergunta.
  * Em pt-BR. */
 #include "communication/dialogue.h"
+#include "communication/dialogue_dataset.h"
 
 #include "core/brain.h"
 #include "cognition/internal_thought.h"
@@ -288,10 +289,11 @@ static int contem_palavra(const char *texto_com_espacos, const char *palavra)
 
 /* Saudacao pura ("oi", "ola", "bom dia"...): a entrada inteira, sem
  * pontuacao, e uma saudacao. Escreve a resposta e devolve 1. */
-static int responder_saudacao(const char *dobrada, char *out,
+static int responder_saudacao(Brain *brain, const char *dobrada, char *out,
                               size_t out_size)
 {
     char limpa[128];
+    const char *intent = NULL;
     size_t inicio = 0;
     size_t fim = 0;
     size_t n = 0;
@@ -321,22 +323,71 @@ static int responder_saudacao(const char *dobrada, char *out,
         strcmp(limpa, "eai") == 0 || strcmp(limpa, "eae") == 0 ||
         strcmp(limpa, "hey") == 0 || strcmp(limpa, "hello") == 0 ||
         strcmp(limpa, "opa") == 0) {
-        snprintf(out, out_size, "Olá, Senhor.");
+        intent = "greeting";
+    } else if (strcmp(limpa, "bom dia") == 0) {
+        intent = "morning";
+    } else if (strcmp(limpa, "boa tarde") == 0) {
+        intent = "afternoon";
+    } else if (strcmp(limpa, "boa noite") == 0) {
+        intent = "night";
+    }
+    if (intent == NULL) {
+        return 0;
+    }
+    if (brain != NULL && brain->dialogue_dataset != NULL &&
+        dialogue_dataset_pick(brain->dialogue_dataset, intent, out,
+                              (unsigned int)out_size)) {
         return 1;
     }
-    if (strcmp(limpa, "bom dia") == 0) {
+    if (strcmp(intent, "morning") == 0) {
         snprintf(out, out_size, "Bom dia, Senhor.");
-        return 1;
-    }
-    if (strcmp(limpa, "boa tarde") == 0) {
+    } else if (strcmp(intent, "afternoon") == 0) {
         snprintf(out, out_size, "Boa tarde, Senhor.");
-        return 1;
-    }
-    if (strcmp(limpa, "boa noite") == 0) {
+    } else if (strcmp(intent, "night") == 0) {
         snprintf(out, out_size, "Boa noite, Senhor.");
-        return 1;
+    } else {
+        snprintf(out, out_size, "Olá, Senhor.");
     }
-    return 0;
+    return 1;
+}
+
+/* Padrões explícitos de acompanhamento: são respostas conversacionais,
+ * não dados semânticos nem confirmação dos fatos da memória. */
+static int responder_dataset_conversacional(Brain *brain,
+                                            const char *dobrada,
+                                            char *out, size_t out_size)
+{
+    const char *intent = NULL;
+
+    if (brain == NULL || brain->dialogue_dataset == NULL ||
+        dobrada == NULL || out == NULL || out_size == 0) {
+        return 0;
+    }
+    if (strstr(dobrada, "nao entendi") != NULL ||
+        strstr(dobrada, "nao compreendi") != NULL) {
+        intent = "clarify";
+    } else if (strstr(dobrada, "nao foi isso") != NULL ||
+               strstr(dobrada, "entendeu errado") != NULL ||
+               strstr(dobrada, "quis dizer outra coisa") != NULL) {
+        intent = "correction";
+    } else if (strstr(dobrada, "mais curto") != NULL ||
+               strstr(dobrada, "resuma") != NULL ||
+               strstr(dobrada, "resumir") != NULL ||
+               strstr(dobrada, "resumo") != NULL ||
+               strstr(dobrada, "mais resum") != NULL) {
+        intent = "concise";
+    } else if (strstr(dobrada, "mais contexto") != NULL ||
+               strstr(dobrada, "mais detalhe") != NULL ||
+               strstr(dobrada, "detalhad") != NULL ||
+               strstr(dobrada, "explica melhor") != NULL ||
+               strstr(dobrada, "fale mais") != NULL ||
+               strstr(dobrada, "pode continuar") != NULL ||
+               strstr(dobrada, "resposta mais completa") != NULL) {
+        intent = "detail";
+    }
+    return intent != NULL &&
+           dialogue_dataset_pick(brain->dialogue_dataset, intent, out,
+                                 (unsigned int)out_size);
 }
 
 /* Identidade: o cerebro sabe quem e e quem o criou (conhecimento
@@ -1284,6 +1335,7 @@ int dialogue_reasoning_respond(Brain *brain, const char *input, char *out,
                                size_t out_size)
 {
     char fatos[2048];
+    char dobrada[ENTRADA_DOBRADA_TAMANHO];
     char conclusao[1024];
     AutoFato consultas[2];
     float confianca = 0.0f;
@@ -1305,6 +1357,11 @@ int dialogue_reasoning_respond(Brain *brain, const char *input, char *out,
      * conservadora para múltiplos candidatos do caminho de diálogo. */
     if (responder_capital_tipada(brain, input, out, out_size, &sabe)) {
         resultado = sabe;
+        goto fim;
+    }
+    dobrar_acentos(dobrada, sizeof dobrada, input);
+    if (responder_dataset_conversacional(brain, dobrada, out, out_size)) {
+        resultado = 1;
         goto fim;
     }
 
@@ -1397,7 +1454,7 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
     /* (2) Saudacao e identidade: conhecimento embutido, antes de
      * procurar na memoria. */
     dobrar_acentos(dobrada, sizeof dobrada, entrada);
-    if (responder_saudacao(dobrada, rascunho, sizeof rascunho) ||
+    if (responder_saudacao(brain, dobrada, rascunho, sizeof rascunho) ||
         responder_identidade(dobrada, rascunho, sizeof rascunho)) {
         sabia = 1;
         confianca = 0.9f;
@@ -1411,6 +1468,11 @@ int dialogue_respond(Brain *brain, const char *input, char *out,
             brain, entrada, rascunho, sizeof rascunho, &confianca);
         if (resultado_fato != 0) {
             sabia = resultado_fato > 0;
+            snprintf(contexto, sizeof contexto, "%s", rascunho);
+        } else if (responder_dataset_conversacional(
+                       brain, dobrada, rascunho, sizeof rascunho)) {
+            sabia = 1;
+            confianca = 0.85f;
             snprintf(contexto, sizeof contexto, "%s", rascunho);
         } else {
         /* (3) AUTORREGRESSIVO PRIMEIRO: a resposta e GERADA palavra

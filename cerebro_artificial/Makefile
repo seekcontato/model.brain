@@ -48,9 +48,10 @@ MODULE_SRCS = \
 	learning/training.c \
 	metabolism/cognitive_metabolism.c \
 	metabolism/energy_budget.c \
-	metabolism/activity_control.c \
-	communication/dialogue.c \
-	communication/input.c \
+		metabolism/activity_control.c \
+		communication/dialogue.c \
+		communication/dialogue_dataset.c \
+		communication/input.c \
 	communication/output.c \
 	storage/neural_storage.c \
 	storage/vocabulary_storage.c \
@@ -75,7 +76,8 @@ TESTES = \
 	build/test_neural_storage \
 	build/test_respostas \
 	build/test_geracao \
-	build/test_autoregressivo
+		build/test_autoregressivo \
+		build/test_dialogue_dataset
 
 # Saídas conhecidas de test_training.c. Não use curinga: make clean não
 # deve remover dados do usuário que apenas compartilhem o mesmo prefixo.
@@ -129,8 +131,9 @@ test: $(TESTES)
 	./build/test_training
 	./build/test_neural_storage
 	./build/test_respostas
-	./build/test_geracao
-	./build/test_autoregressivo
+		./build/test_geracao
+		./build/test_autoregressivo
+		./build/test_dialogue_dataset
 
 clean:
 	rm -rf build $(TEST_OUTPUTS)

@@ -1387,3 +1387,15 @@ e `--retomar`, em `learning/training.c` (+ `training.h`):
 - A correção sincroniza `auto_associar_frase_contando` com `brain->lock` e protege as consultas públicas de limites com o mesmo lock. O guard executado pelo worker chama a variante `_locked`, pois já mantém esse mutex durante a verificação; isso evita lock recursivo.
 - `test_brain` agora inclui uma regressão que processa 128 frases por aprendizado autônomo síncrono enquanto o worker permanece ativo. Após a correção, TSAN passou na integração (**849/849**) sem novas corridas.
 - Validação final: `make all && make test` passou em todos os 12 alvos; memória **279/279**, integração **849/849**, aprendizado autônomo **453/453** e armazenamento neural **996/996**. `git diff --check` aprovado.
+
+## Dataset conversacional de demonstração
+
+- Foi adicionado `data/dataset_contexto_conversacional.tsv`, com 24 respostas de exemplo distribuídas em oito intenções. `dialogue_dataset` valida e carrega o conjunto separadamente da memória semântica; a troca de dataset preserva o conjunto ativo se o arquivo novo for inválido.
+- O chat carrega o TSV padrão ao iniciar e oferece `/conversas <arquivo.tsv>` para carregar outro conjunto válido. O diálogo usa exemplos para saudações e intenções reconhecidas; eles não viram fatos nem alteram pesos neurais. Esta entrega não implementa aprendizado a partir de respostas/correções do usuário.
+- `test_dialogue_dataset` cobre validação, intenções, seleção rotativa e falha transacional do carregamento. A validação da suíte isolada e do smoke test do CLI será registrada após execução.
+
+## Validação isolada do dataset conversacional
+
+- No worktree limpo baseado no `main` confirmado, `make all && make test` passou nos 13 binários, totalizando **3.621/3.621** verificações, incluindo **22/22** do novo teste focado; sem warnings de compilação.
+- O smoke test do CLI confirmou a carga automática dos 24 exemplos, resposta de “bom dia” pelo conjunto e recarga com `/conversas data/dataset_contexto_conversacional.tsv`.
+- `git diff --check` passou. A validação foi executada no worktree isolado, sem alterar o estado local preexistente em `/workspace/model.brain`.

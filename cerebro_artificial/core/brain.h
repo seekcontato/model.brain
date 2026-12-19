@@ -29,6 +29,8 @@
 #include "security/permissions.h"
 #include "security/limits.h"
 
+typedef struct DialogueDataset DialogueDataset;
+
 typedef struct Brain {
     char name[64];
     /* Nucleo neural: regioes com redes especializadas. */
@@ -43,6 +45,7 @@ typedef struct Brain {
     SemanticNet *semnet;
     WordGenerator *wordgen;
     AutoReg *autoreg;
+    DialogueDataset *dialogue_dataset; /* exemplos, sem fatos semânticos */
     /* Memoria. */
     DistributedMemory *distmem;
     EpisodicMemory *episodic;
